@@ -41,7 +41,7 @@ grindshield rollback
 
 ### When it retreats
 
-At **33% HP or less**, every race and class checks the current room. If it has no mobs, GrindShield sits and heals there. If mobs are present, it retries blocked exits until it reaches a different room with no other players. The destination can have any number of mobs. GrindShield stays there to heal until HP rises above 33%, which rearms the retreat for the next drop. This retreat takes priority over the startup search.
+At **33% HP or less**, every race and class checks the current room. If it has no mobs, GrindShield sits and heals there. If even one mob is present, it retries blocked exits until it reaches a different room with **zero to three mobs** and no other players. It sits and heals there. Recovering above 33% rearms the retreat for the next drop. This retreat takes priority over the startup search.
 
 ### When it recovers fatigue
 
