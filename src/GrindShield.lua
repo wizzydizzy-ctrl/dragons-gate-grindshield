@@ -9,12 +9,12 @@
 -- Other characters sit and Treat to practice First Aid.
 -- Below 50% fatigue, use a prepared self Vigor spell when available, aiming for 80%.
 -- Dragons cast Dragon Vigor once below 33%, then reassess after the pulses end.
--- At 33% HP or less, all profiles retreat from mobs before sitting to recover.
+-- At 33% HP or less, all profiles leave rooms with mobs before sitting to recover.
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
 -- On startup, look for a room with at least one mob and no other players.
 -- Only the novices are targets there. If "mercenary" is ambiguous, skip the attack.
 -- In the yard, Monitanian Fighters keep copper armor on and use one opening punch per room.
--- During a low-health retreat, settle in a room with up to three mobs and no other players.
+-- During a low-health retreat, settle in a new room with no other players.
 -- A low-health retreat keeps trying exits until a suitable room is confirmed.
 -- Reaching full HP after being injured starts a search only if the yard has no novices left.
 -- At the Practice Yard, Dragons wear leather mail with 4+ novices at 50% HP or less.
@@ -52,7 +52,6 @@ local fighterBiteHealth = 0.33
 local fighterArmorCount = 4
 local fighterLeaveAt = 7
 local retreatHealth = 0.33
-local recoveryMaxMobs = 3
 local strengthenAction = "Praying for Strengthen"
 local crowdBiteAction = "Using Bite for defense"
 local orks = { name = "ork", plural = "orks", keyword = "ork" }
@@ -1103,10 +1102,6 @@ local function canStartTrainingHere()
     return session.roomMobCount and session.roomMobCount >= 1 and not roomHasOtherPlayers()
 end
 
-local function canRecoverHere()
-    return session.roomMobCount and session.roomMobCount <= recoveryMaxMobs and not roomHasOtherPlayers()
-end
-
 local function escapeNext(crowdEscape, lowHealth)
     local now = getEpoch()
     local room = roomInfo()
@@ -1132,7 +1127,7 @@ local function escapeNext(crowdEscape, lowHealth)
     local canSettle
     if id and session.observedRoom == id then
         if lowHealth then
-            canSettle = canRecoverHere()
+            canSettle = escape and id ~= escape.origin and not roomHasOtherPlayers()
         elseif seekingTraining then
             canSettle = canStartTrainingHere()
         else
@@ -1151,7 +1146,8 @@ local function escapeNext(crowdEscape, lowHealth)
         if id then session.escape.visited[id] = session.escape.tried end
         session.note = nil
         if lowHealth then
-            message("HP at 33% or lower. Looking for a room with fewer than four mobs and no other players.")
+            session.escape.origin = id
+            message("HP at 33% or lower. Looking for a different room with no other players.")
         elseif seekingTraining then
             message("Looking for a training room with mobs and no other players.")
         elseif crowdEscape then
@@ -1161,6 +1157,7 @@ local function escapeNext(crowdEscape, lowHealth)
     escape = session.escape
     if not escape then return false end
     escape.room = escape.room or id
+    if escape.lowHealth and not escape.origin then escape.origin = escape.room end
     if id and id == escape.room and not escape.visited[id] then escape.visited[id] = escape.tried end
     if escape.room and id and escape.room ~= id then
         session.escapeBack = opposites[escape.pending]
@@ -1179,7 +1176,7 @@ local function escapeNext(crowdEscape, lowHealth)
     end
     if escape.arrived then
         if session.observedRoom ~= id or (session.roomObservedAt or 0) < escape.arrived
-            or ((escape.lowHealth or escape.startup) and session.roomMobCount == nil) then
+            or (escape.startup and session.roomMobCount == nil) then
             if getEpoch() < escape.arrived + 1 then return true end
             if not escape.checked then
                 escape.checked = true
@@ -1189,7 +1186,7 @@ local function escapeNext(crowdEscape, lowHealth)
         else
             if canSettle then
                 if now < session.roomObservedAt + 0.75 then return true end
-                finishEscape(escape.lowHealth and "Reached a room with fewer than four mobs and no other players."
+                finishEscape(escape.lowHealth and "Reached a different room with no other players."
                     or escape.startup and "Found a training room with mobs and no other players."
                     or "Found a room with six or fewer novices and no other players.", true)
                 return false
@@ -1272,7 +1269,8 @@ local function retreatNext(health)
     end
 
     local id = tonumber(roomInfo().num)
-    if not id or session.observedRoom ~= id or session.roomMobCount == nil then
+    if session.recoveryRoom == id and id and not roomHasOtherPlayers() then return false end
+    if not id or session.observedRoom ~= id or session.roomHasMobs == nil then
         local now = getEpoch()
         if now >= session.nextRoomCheck then
             session.nextRoomCheck = now + 5
@@ -1280,8 +1278,6 @@ local function retreatNext(health)
         end
         return true
     end
-    if session.recoveryRoom == id and canRecoverHere() then return false end
-
     session.escape, session.startupRoom, session.startupArrival = nil, nil, nil
     session.fullRecoveryRoom, session.sitAfterCrowdExit, session.crowdExitNeeded = nil, nil, nil
     session.opening = nil
@@ -1621,6 +1617,9 @@ local function start(resuming)
         local _, vitals = character()
         rearmStrengthen(tonumber(vitals.fatigue), tonumber(vitals.fatigue_max))
         local hp, hpMax = tonumber(vitals.hp), tonumber(vitals.hp_max)
+        if hp and hpMax and hpMax > 0 and hp / hpMax > retreatHealth then
+            session.recoveringEscape, session.recoveryRoom = nil, nil
+        end
         if session.fighterRules and hp and hpMax and hpMax > 0 and hp <= hpMax * 0.90 then
             session.recoveryPunchCount = nil
         end
