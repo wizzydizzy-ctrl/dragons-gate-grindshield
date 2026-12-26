@@ -17,16 +17,14 @@
 -- During a low-health retreat, settle in a room with up to three mobs and no other players.
 -- A low-health retreat keeps trying exits until a suitable room is confirmed.
 -- Reaching full HP after being injured starts a search only if the yard has no novices left.
--- At the Practice Yard, Dragons wear leather mail with 4+ novices at 50% HP or less
--- and remove it with 3 or fewer at 90% HP or more.
+-- At the Practice Yard, Dragons wear leather mail with 4+ novices at 50% HP or less.
 -- Keep the dragon's weapon hand free for Dragon Vigor in the yard.
--- Outside the yard, Dragons wear mail at 4+ orks and remove it at 3 or fewer.
+-- Outside the yard, Dragons wear mail at 4+ orks.
 -- Outside the yard dragons ready the hatchet below 40% HP and remove it above 90%.
 -- Before readying it, cast Dragon Vigor if fatigue is below 50% and no pulse is active.
 -- With a living target present, Monitanian Fighters bite once at five or more or below 33% HP.
--- Monitanian Fighters keep copper armor on at five or more or below 50% HP. At exactly
--- four, keep the current armor state from 50% through 90% HP. Otherwise,
--- remove it when neither condition calls for armor.
+-- Monitanian Fighters equip copper armor at five or more or below 50% HP.
+-- Once equipped, intact armor stays on until the player removes it.
 -- Monitanian Fighters punch once above 90% HP with one to five targets, and again when health
 -- recovers past 90% or the crowd shrinks.
 -- Fighters below 10% fatigue ask their own deity for Strengthen. An unanswered prayer is retried.
@@ -722,7 +720,7 @@ end
 
 local function observeFighterArmor(line, now)
     if line == "Items equipped:" then
-        session.armorReport = { equipped = true, worn = false, carried = {}, wornMatches = 0 }
+        session.armorReport = { equipped = true, worn = false, carried = {} }
         return
     end
     local report = session.armorReport
@@ -730,18 +728,12 @@ local function observeFighterArmor(line, now)
         local item, slot = inventoryItem(line)
         if item then
             if not report.equipped then report.carried[#report.carried + 1] = item end
-            if report.equipped and matchesKeyword(item, "armor") then report.wornMatches = report.wornMatches + 1 end
-            if isCopperArmor(item) then
-                if report.equipped and slot == "(body armor)" then
-                    report.worn, report.removeSelector = true, numbered("armor", report.wornMatches)
-                end
-            end
+            if report.equipped and slot == "(body armor)" and isCopperArmor(item) then report.worn = true end
         elseif line == "Items carried:" then
             report.equipped = false
         elseif line:match("^Your inventory totals ") then
             session.copperWorn, session.armorReport = report.worn, nil
             session.copperSelector = armorChoices(report.carried, "copper armor", "armor")[1]
-            session.copperRemoveSelector = report.removeSelector
             session.copperAvailable = report.worn or session.copperSelector ~= nil
             session.copperAttempt = nil
             if session.action == "Checking equipment" then session.readyAt = now + 0.25 end
@@ -781,16 +773,15 @@ local function observeDragonGear(line, now)
         session.crowdCount = nil
     end
     if line == "Items equipped:" then
-        session.gearReport = { equipped = true, mail = false, carried = {}, wornMatches = 0,
+        session.gearReport = { equipped = true, mail = false, carried = {},
             hatchets = 0, shortHatchet = false, hatchetReadied = false }
     elseif session.gearReport then
         local report = session.gearReport
         local item, slot = inventoryItem(line)
         if item then
             if not report.equipped then report.carried[#report.carried + 1] = item end
-            if report.equipped and matchesKeyword(item, "mail") then report.wornMatches = report.wornMatches + 1 end
             if report.equipped and slot == "(body armor)" and intactArmor(item, "leather mail") then
-                report.mail, report.removeSelector = true, numbered("mail", report.wornMatches)
+                report.mail = true
             end
             if item:match("%f[%a]hatchet$") then
                 report.hatchets = report.hatchets + 1
@@ -804,7 +795,6 @@ local function observeDragonGear(line, now)
         elseif line:match("^Your inventory totals ") then
             session.mailWorn, session.gearReport = report.mail, nil
             session.mailSelector = armorChoices(report.carried, "leather mail", "mail")[1]
-            session.mailRemoveSelector = report.removeSelector
             session.canWearMail = report.mail or session.mailSelector ~= nil
             session.hatchetReadied = report.hatchetReadied
             session.canReadyHatchet = report.shortHatchet and report.hatchets == 1
@@ -951,16 +941,8 @@ end
 
 local function adjustFighterArmor(now, health)
     local count = session.crowdCount
-    local shouldWear
-    if session.crowd == novices then
-        shouldWear = true
-    elseif not count then
-        return false
-    elseif health < 0.50 or count > fighterArmorCount then
-        shouldWear = true
-    elseif health > 0.90 or count < fighterArmorCount then
-        shouldWear = false
-    else
+    local shouldWear = session.crowd == novices or (count and (health < 0.50 or count > fighterArmorCount))
+    if not shouldWear then
         return false
     end
     if session.copperAttempt and now >= session.copperAttempt then
@@ -968,20 +950,15 @@ local function adjustFighterArmor(now, health)
         session.nextGearCheck = now
     end
     if session.copperAttempt or now < session.nextCopperChange then return false end
-    if session.copperWorn == shouldWear then return false end
+    if session.copperWorn then return false end
     if session.copperWorn == nil or session.copperAvailable == nil then
         return checkEquipment(now)
     end
     if not session.copperAvailable then return false end
 
-    local command, action, delay
-    if shouldWear then
-        command, action, delay = "wear " .. (session.copperSelector or "armor"), "Putting on copper armor", 10.25
-    else
-        command, action, delay = "remove " .. (session.copperRemoveSelector or "armor"), "Taking off copper armor", 1.5
-    end
+    local delay = 10.25
     session.copperAttempt, session.nextCopperChange = now + delay + 2, now + 20
-    issue(command, action, delay)
+    issue("wear " .. (session.copperSelector or "armor"), "Putting on copper armor", delay)
     return true
 end
 
@@ -1054,19 +1031,8 @@ local function adjustDragonMail(now, health)
         end
         return false
     end
-    local wantMail
-    if session.crowd == novices then
-        if count >= 4 and health <= 0.50 then
-            wantMail = true
-        elseif count <= 3 and health >= 0.90 then
-            wantMail = false
-        else
-            return false
-        end
-    else
-        wantMail = count >= 4
-    end
-    if wantMail == session.mailWorn or now < session.nextMailChange then return false end
+    local wantMail = count >= 4 and (session.crowd ~= novices or health <= 0.50)
+    if not wantMail or session.mailWorn or now < session.nextMailChange then return false end
 
     local checkGear = session.mailWorn == nil or session.canWearMail ~= true
     if checkGear then
@@ -1078,11 +1044,7 @@ local function adjustDragonMail(now, health)
     end
     session.nextMailChange = now + 30
     session.mailAttempt = now + 3
-    if wantMail then
-        issue("wear " .. (session.mailSelector or "mail"), "Putting on leather mail", 15.25)
-    else
-        issue("remove " .. (session.mailRemoveSelector or "mail"), "Taking off leather mail", 1.5)
-    end
+    issue("wear " .. (session.mailSelector or "mail"), "Putting on leather mail", 15.25)
     return true
 end
 

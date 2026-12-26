@@ -37,6 +37,7 @@ grindshield rollback
 - Monitors incoming damage, HP, fatigue, and roundtime. When injured, it sits and uses Treat, or Lay Hands for the Heart Cleric profile. When the game reports no treatable injury, it waits for further damage.
 - At startup, above 33% HP, GrindShield finds a room with at least one mob and no other players. It accepts any mob count and can use the current room if it qualifies.
 - Detects supported break messages for body armor and shields. It checks carried items first, opens and checks backpacks when needed, retrieves an intact spare, and verifies what ended up equipped. It can try numbered item selectors when several pieces share a keyword.
+- Keeps intact armor and mail on once equipped. The gear replacement routine can remove a broken piece to make room for a matching spare.
 
 ### When it retreats
 
