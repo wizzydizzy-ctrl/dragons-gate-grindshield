@@ -1676,10 +1676,16 @@ end
 
 function grind.resume(previous)
     start(true)
-    if session and session.dragon and previous and previous.dragonVigorActive then
+    if not session or not previous then return end
+    if previous.readyAt then session.readyAt = math.max(session.readyAt, previous.readyAt) end
+    session.checkStartupRoom = session.crowd == novices and previous.checkStartupRoom
+    if session.room == previous.room and previous.escape then session.escape = previous.escape end
+    if session.crowd == novices then session.startupRoom = previous.startupRoom end
+    session.crowdExitNeeded = previous.crowdExitNeeded
+    if session.dragon and previous.dragonVigorActive then
         session.dragonVigorActive = true
     end
-    if session and session.fighterRules and previous then
+    if session.fighterRules then
         session.strengthening = previous.strengthening
         session.strengthenSucceeded = previous.strengthenSucceeded
         session.nextStrengthen = previous.nextStrengthen or 0
@@ -1697,9 +1703,10 @@ end
 
 function grind.recoveryState()
     if not session then return end
-    if session.dragon then return { dragonVigorActive = session.dragonVigorActive } end
-    if not session.fighterRules then return end
     return { room = session.room, crowdName = session.crowd.name, recoveryPunchCount = session.recoveryPunchCount,
+        readyAt = math.max(session.readyAt, session.textReadyAt, session.gmcpReadyAt),
+        escape = session.escape, startupRoom = session.startupRoom, checkStartupRoom = session.checkStartupRoom,
+        crowdExitNeeded = session.crowdExitNeeded, dragonVigorActive = session.dragonVigorActive,
         yardPunchDone = session.yardPunchDone, yardRecovering = session.yardRecovering,
         fullRecoveryRoom = session.fullRecoveryRoom,
         crowdBiteDone = session.crowdBiteDone, crowdBiteAttempts = session.crowdBiteAttempts,
