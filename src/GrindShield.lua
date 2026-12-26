@@ -11,6 +11,7 @@
 -- Dragons cast Dragon Vigor once below 33%, then reassess after the pulses end.
 -- At 20% HP or less, Dragons keep trying to reach a room with no mobs before treating.
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
+-- When started in an empty yard room, look for one to four novices and no other players.
 -- Only the novices are targets there. If "mercenary" is ambiguous, skip the attack.
 -- In the yard, Monitanian Fighters keep copper armor on and use one opening punch per room.
 -- Below 33% HP with seven or more novices, find a room with six or fewer and no other players.
@@ -53,6 +54,7 @@ local fighterBiteHealth = 0.33
 local fighterArmorCount = 4
 local fighterLeaveAt = 7
 local fighterLeaveHealth = 0.33
+local startupMaxNovices = 4
 local strengthenAction = "Praying for Strengthen"
 local crowdBiteAction = "Using Bite for defense"
 local orks = { name = "ork", plural = "orks", keyword = "ork" }
@@ -570,10 +572,8 @@ local function observeRoom(line, exits, now)
             session.observedRoom, session.roomHasMobs = id, view.hasMobs
             session.roomHasPlayers = view.hasPlayers
             if session.opening then session.opening.view = view end
-            if session.fighterRules then
-                session.crowdTarget = view.crowdTarget
-                session.checkCrowd = false
-            end
+            session.crowdTarget = view.crowdTarget
+            if session.fighterRules then session.checkCrowd = false end
             session.roomObservedAt = now
         end
     end
@@ -999,11 +999,14 @@ end
 
 local function finishEscape(result, reachedClearRoom)
     if session.escape.crowd then
+        local startup = session.escape.startup
         session.escape = nil
         session.action = nil
         session.nextCrowdExit = reachedClearRoom and 0 or getEpoch() + 20
         session.sitAfterCrowdExit = reachedClearRoom
-        session.crowdExitNeeded = not reachedClearRoom
+        session.crowdExitNeeded = not reachedClearRoom and not startup
+        session.startupRoom = nil
+        session.startupArrival = reachedClearRoom and startup or nil
         if reachedClearRoom then session.fullRecoveryRoom = nil end
         message(result)
         return
@@ -1047,6 +1050,11 @@ local function canSettleAfterCrowdExit()
     return session.roomHasMobs == false and not roomHasOtherPlayers()
 end
 
+local function canStartTrainingHere()
+    return session.crowd == novices and session.crowdCount and session.crowdCount >= 1
+        and session.crowdCount <= startupMaxNovices and not roomHasOtherPlayers()
+end
+
 local function escapeNext(health, crowdEscape)
     local now = getEpoch()
     if not crowdEscape and health > 0.33 and not session.escape then
@@ -1063,7 +1071,18 @@ local function escapeNext(health, crowdEscape)
         end
     end
     local escape = session.escape
-    if crowdEscape and id and id == session.fullRecoveryRoom and (not escape or (escape.moves == 0 and not escape.pending)) then
+    local seekingNovices = crowdEscape and session.startupRoom ~= nil
+    if seekingNovices and session.dragon and health <= 0.20 then
+        session.escape, session.startupRoom = nil, nil
+        return escapeNext(health)
+    end
+    if seekingNovices and session.fighterRules and health < fighterLeaveHealth and session.crowd == novices
+        and (session.crowdCount or 0) >= fighterLeaveAt then
+        session.escape, session.startupRoom = nil, nil
+        return escapeNext(health, true)
+    end
+    if crowdEscape and not seekingNovices and id and id == session.fullRecoveryRoom
+        and (not escape or (escape.moves == 0 and not escape.pending)) then
         if session.observedRoom ~= id or session.crowdCount == nil then
             if now >= session.nextRoomCheck then
                 session.nextRoomCheck = now + 10
@@ -1078,23 +1097,33 @@ local function escapeNext(health, crowdEscape)
         end
     end
     local overCap = crowdEscape and session.crowd == novices and (session.crowdCount or 0) >= fighterLeaveAt
-    local fullRecovery = crowdEscape and session.fullRecoveryRoom ~= nil
-    local canSettle = crowdEscape and id and session.observedRoom == id
-        and id ~= session.fullRecoveryRoom and canSettleAfterCrowdExit()
-    if not session.escape and canSettle and session.crowdExitNeeded and not fullRecovery then
+    local fullRecovery = crowdEscape and not seekingNovices and session.fullRecoveryRoom ~= nil
+    local canSettle
+    if crowdEscape and id and session.observedRoom == id then
+        if seekingNovices then
+            canSettle = canStartTrainingHere()
+        else
+            canSettle = id ~= session.fullRecoveryRoom and canSettleAfterCrowdExit()
+        end
+    end
+    if not session.escape and canSettle and session.crowdExitNeeded and not fullRecovery and not seekingNovices then
         session.crowdExitNeeded, session.sitAfterCrowdExit = nil, true
     end
     local lowHP = not crowdEscape and health <= 0.20 and not session.escapeAttempted
-    local findSoloRoom = crowdEscape and (fullRecovery or (health < fighterLeaveHealth and (overCap or session.crowdExitNeeded)))
+    local needsRetreat = crowdEscape and health < fighterLeaveHealth and (overCap or session.crowdExitNeeded)
+    local findSoloRoom = crowdEscape and (seekingNovices or fullRecovery or needsRetreat)
         and now >= (session.nextCrowdExit or 0)
     if not session.escape and (lowHP or findSoloRoom) then
         if not crowdEscape then session.escapeAttempted = true end
         if crowdEscape then session.escapeBack = nil end
+        if needsRetreat then session.fullRecoveryRoom, fullRecovery = nil, false end
         session.escape = { room = id, tried = {}, stands = 0, moves = 0, visited = {}, crowd = crowdEscape,
-            lowHealth = not fullRecovery }
+            startup = seekingNovices, lowHealth = lowHP or needsRetreat }
         if id then session.escape.visited[id] = session.escape.tried end
         session.note = nil
-        if crowdEscape then
+        if seekingNovices then
+            message("Starting in an empty room. Looking for one to four novices and no other players.")
+        elseif crowdEscape then
             local reason = fullRecovery and "Back at full HP." or "Below 33% HP."
             message(reason .. " Looking for a room with six or fewer novices and no other players.")
         else
@@ -1114,6 +1143,11 @@ local function escapeNext(health, crowdEscape)
         if escape.crowd then
             escape.stands, escape.blocked, escape.retried, escape.retryAt = 0, nil, nil, nil
         end
+    end
+    if escape.startup and not escape.pending and canSettle and not escape.arrived then
+        if now < session.roomObservedAt + 0.75 then return true end
+        finishEscape("Found a room with one to four novices and no other players.", true)
+        return false
     end
     if escape.arrived then
         if session.observedRoom ~= id or (session.roomObservedAt or 0) < escape.arrived then
@@ -1137,7 +1171,8 @@ local function escapeNext(health, crowdEscape)
             end
             if enoughSpace then
                 if now < session.roomObservedAt + 0.75 then return true end
-                finishEscape(escape.crowd and "Found a room with six or fewer novices and no other players."
+                finishEscape(escape.startup and "Found a room with one to four novices and no other players."
+                    or escape.crowd and "Found a room with six or fewer novices and no other players."
                     or "Reached a room with no mobs.", true)
                 return false
             end
@@ -1145,6 +1180,7 @@ local function escapeNext(health, crowdEscape)
         escape.arrived, escape.checked = nil, false
         if escape.moves >= (escape.nextRouteReview or 8) then
             if escape.lowHealth then return retryEscape(escape, now, "Still looking for a safer room") end
+            if escape.startup then return retryEscape(escape, now, "Still looking for a training room") end
             finishEscape(escape.crowd and "Could not find a less crowded room after eight moves."
                 or "Could not reach a clear room after eight moves.")
             return false
@@ -1159,7 +1195,7 @@ local function escapeNext(health, crowdEscape)
             end
             escape.pending = nil
         end
-        if escape.moves == 0 and canSettle and not fullRecovery and not escape.lowHealth then
+        if escape.moves == 0 and canSettle and not fullRecovery and not escape.lowHealth and not escape.startup then
             session.escape, session.action = nil, nil
             return false
         end
@@ -1167,7 +1203,7 @@ local function escapeNext(health, crowdEscape)
     if now < (escape.retryAt or 0) then return true end
     if not session.upright then
         if escape.stands >= 2 then
-            if escape.lowHealth then return retryEscape(escape, now, "Could not confirm standing") end
+            if escape.lowHealth or escape.startup then return retryEscape(escape, now, "Could not confirm standing") end
             finishEscape("Could not confirm standing.")
             return false
         end
@@ -1205,7 +1241,7 @@ local function escapeNext(health, crowdEscape)
         session.action = "Retrying blocked exits"
         return true
     end
-    if escape.lowHealth then return retryEscape(escape, now, "No exit cleared yet") end
+    if escape.lowHealth or escape.startup then return retryEscape(escape, now, "No exit cleared yet") end
     finishEscape("No exit cleared.")
     return false
 end
@@ -1249,7 +1285,10 @@ local function observe(raw)
     end
     local adjacentView = session.lookRequests[1] == "adjacent"
     observeGearReplacement(line, now)
-    if session.dragon or session.fighterRules or session.opening then observeRoom(line, exits, now) end
+    if session.dragon or session.fighterRules or session.opening or session.checkStartupRoom
+        or session.startupRoom or session.startupArrival then
+        observeRoom(line, exits, now)
+    end
     if session.fighterRules then
         observeFighterCrowd(line)
         observeFighterArmor(line, now)
@@ -1275,7 +1314,7 @@ local function observe(raw)
         if key(subject) == key(session.name) then session.dragonPath = combatProfiles.dragonPath(line) end
         observeDragonGear(line, now)
     end
-    if session.dragon or session.fighterRules then
+    if session.dragon or session.fighterRules or session.startupRoom then
         if exits and not adjacentView then
             session.textExitRoom, session.textExits = tonumber(roomInfo().num), {}
             for direction in exits:gmatch("%a+") do
@@ -1353,7 +1392,7 @@ local function tick()
             session.yardRecovering = true
         elseif session.yardRecovering and session.room then
             session.yardRecovering = nil
-            if not session.fullRecoveryRoom then
+            if not session.fullRecoveryRoom and not (session.escape and session.escape.lowHealth) then
                 session.fullRecoveryRoom, session.nextCrowdExit = session.room, 0
             end
         end
@@ -1362,23 +1401,47 @@ local function tick()
     end
     if now < math.max(session.readyAt, session.textReadyAt, session.gmcpReadyAt) then return end
     local health, energy = hp / hpMax, fatigue and fatigueMax and fatigueMax > 0 and fatigue / fatigueMax
-    if session.dragon and escapeNext(health) then return end
-    if session.fighterRules and (fighterYard or session.escape or session.crowdExitNeeded
-        or session.sitAfterCrowdExit or session.fullRecoveryRoom) then
-        if session.sitAfterCrowdExit and not canSettleAfterCrowdExit() then
-            session.sitAfterCrowdExit, session.crowdExitNeeded = nil, true
+    if session.checkStartupRoom and session.crowd == novices then
+        if not session.room then return end
+        if session.observedRoom ~= session.room or session.crowdCount == nil then
+            if now >= session.nextRoomCheck then
+                session.nextRoomCheck = now + 5
+                issue("look", "Checking the starting room for trainees", 1.5)
+            end
+            return
         end
-        if escapeNext(health, true) then
+        session.checkStartupRoom = nil
+        if session.roomHasMobs == false and session.crowdCount == 0 and (not session.dragon or health > 0.20) then
+            session.startupRoom = session.room
+            session.opening = nil
+        end
+    end
+    if session.dragon and not session.startupRoom and escapeNext(health) then return end
+    if session.startupRoom or session.startupArrival or (session.fighterRules
+        and (fighterYard or session.escape or session.crowdExitNeeded or session.sitAfterCrowdExit or session.fullRecoveryRoom)) then
+        if session.sitAfterCrowdExit then
+            if session.startupArrival and not canStartTrainingHere() then
+                session.startupRoom, session.startupArrival, session.sitAfterCrowdExit = session.room, nil, nil
+            elseif not session.startupArrival and not canSettleAfterCrowdExit() then
+                session.sitAfterCrowdExit, session.crowdExitNeeded = nil, true
+            end
+        end
+        if (session.startupRoom or session.fighterRules) and escapeNext(health, true) then
             session.opening = nil
             return
         end
         if session.sitAfterCrowdExit then
             if not session.seated and now >= (session.nextCrowdSit or 0) then
                 session.nextCrowdSit = now + 4
-                issue("sit", "Sitting in the less crowded room", 1.25)
+                issue("sit", session.startupArrival and "Sitting in the training room" or "Sitting in the less crowded room", 1.25)
                 return
             end
-            if session.seated then session.sitAfterCrowdExit, session.nextCrowdSit = nil, nil end
+            if session.seated then
+                if session.startupArrival and not session.dragon and not session.fighterRules then
+                    session.opening = { room = session.room, view = { room = session.room, target = session.crowdTarget } }
+                end
+                session.sitAfterCrowdExit, session.nextCrowdSit, session.startupArrival = nil, nil, nil
+            end
         end
     end
     if not session.gearReplacement and session.lastShield and data.shield_readied == false
@@ -1529,6 +1592,7 @@ local function start(resuming)
         gmcpReadyAt = now + roundtime, lastRoundtime = roundtime, nextVigor = 0,
         nextCorridors = 0, nextRunes = 0, nextStrengthen = 0, room = tonumber(room.num), crowd = crowd,
         opening = not resuming and { room = tonumber(room.num) } or nil,
+        checkStartupRoom = not resuming,
         nextRoomCheck = 0, nextGearCheck = 0, nextMailChange = 0, nextHatchetChange = 0, nextCopperChange = 0,
         crowdBiteAttempts = 0, nextCrowdBite = 0, checkCrowd = resuming or crowd == novices,
         lastWeaponReadied = data.weapon_readied }
@@ -1564,7 +1628,7 @@ local function start(resuming)
         end
     end)
     session.events[2] = registerAnonymousEventHandler("sysDisconnectionEvent", function() grind.stop("Disconnected.") end)
-    if session.dragon or session.fighterRules then
+    if session.dragon or session.fighterRules or session.checkStartupRoom then
         session.events[3] = registerAnonymousEventHandler("gmcp.Room.Info", function()
             local escape = session.escape
             local info = roomInfo()
@@ -1573,6 +1637,7 @@ local function start(resuming)
                 if session.fighterRules and (session.crowd == novices or crowd == novices) then session.opening = nil end
                 session.yardPunchDone = nil
                 session.room, session.crowd, session.crowdCount, session.roomView = id, crowd, nil, nil
+                if crowd ~= novices then session.checkStartupRoom = nil end
                 session.observedRoom, session.roomHasMobs, session.roomHasPlayers = nil, nil, nil
                 session.crowdTarget, session.crowdBiteDone, session.crowdBiteAttempts, session.nextCrowdBite = nil, false, 0, 0
                 session.recoveryPunchCount = nil
@@ -1584,7 +1649,7 @@ local function start(resuming)
             end
         end)
     end
-    if session.dragon or session.fighterRules then
+    if session.dragon or session.fighterRules or session.checkStartupRoom then
         session.events[4] = registerAnonymousEventHandler("gmcp.Room.WrongDir", function()
             local escape = session.escape
             if escape and escape.pending then
