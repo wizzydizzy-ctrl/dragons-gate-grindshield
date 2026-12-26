@@ -9,7 +9,7 @@
 -- Other characters sit and Treat to practice First Aid.
 -- Below 50% fatigue, use a prepared self Vigor spell when available, aiming for 80%.
 -- Dragons cast Dragon Vigor once below 33%, then reassess after the pulses end.
--- At 33% HP or less, all profiles leave rooms with mobs before sitting to recover.
+-- At 33% HP or less, all profiles leave rooms with four or more mobs before sitting to recover.
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
 -- On startup, look for a room with at least one mob and no other players.
 -- Only the novices are targets there. If "mercenary" is ambiguous, skip the attack.
@@ -1050,7 +1050,6 @@ end
 
 local function finishEscape(result, reachedClearRoom)
     if session.escape.lowHealth then
-        session.recoveryRoom = session.escape.room
         session.escape, session.action = nil, nil
         session.recoveringEscape = true
         message(result .. " Sitting to recover.")
@@ -1152,7 +1151,7 @@ local function escapeNext(crowdEscape, lowHealth)
         session.note = nil
         if lowHealth then
             session.escape.origin = id
-            message("HP at 33% or lower. Looking for a different room with fewer than four mobs and no other players.")
+            message("HP at 33% or lower with four or more mobs. Looking for a different room with fewer than four mobs and no other players.")
         elseif seekingTraining then
             message("Looking for a training room with mobs and no other players.")
         elseif crowdEscape then
@@ -1267,14 +1266,21 @@ end
 
 local function retreatNext(health)
     local escape = session.escape
-    if escape and escape.lowHealth then return escapeNext(escape.crowd, true) end
-    if health > retreatHealth then
-        session.recoveringEscape, session.recoveryRoom = nil, nil
+    local id = tonumber(roomInfo().num)
+    local count = id and session.observedRoom == id and session.roomMobCount
+    if escape and escape.lowHealth then
+        local stillInOrigin = escape.moves == 0 and not escape.pending and id == (escape.origin or escape.room)
+        if not stillInOrigin or (count and count > recoveryMaxMobs) then
+            return escapeNext(escape.crowd, true)
+        end
+        if count then session.escape, session.action = nil, nil end
+    end
+    if health > retreatHealth and not (session.escape and session.escape.lowHealth) then
+        session.recoveringEscape = nil
         return false
     end
 
-    local id = tonumber(roomInfo().num)
-    if not id or session.observedRoom ~= id or session.roomMobCount == nil then
+    if not count then
         local now = getEpoch()
         if now >= session.nextRoomCheck then
             session.nextRoomCheck = now + 5
@@ -1282,11 +1288,10 @@ local function retreatNext(health)
         end
         return true
     end
-    if session.recoveryRoom == id and canRecoverHere() then return false end
     session.escape, session.startupRoom, session.startupArrival = nil, nil, nil
     session.fullRecoveryRoom, session.sitAfterCrowdExit, session.crowdExitNeeded = nil, nil, nil
     session.opening = nil
-    if session.roomHasMobs == false then
+    if count <= recoveryMaxMobs then
         session.recoveringEscape = true
         return false
     end
@@ -1335,9 +1340,11 @@ local function observe(raw)
     observeRoom(line, exits, now)
     if session.observedRoom == tonumber(roomInfo().num) then
         if line:match("^An? .- enters[,%.]") or line:match("^%S+ .- just wandered in ")
+            or line:match("^The .- wanders %a+[.!]$") or line:match("^The .- turns and runs %a+!$")
+            or line:match("^But the .- is dead!$")
             or (session.roomMobCount == 0 and (line:match("^The .+ at you!$")
                 or line:match("^Your .- takes %d+ points? of .- damage[!.]$"))) then
-            session.roomHasMobs, session.roomMobCount = true, nil
+            session.roomHasMobs, session.roomMobCount = nil, nil
             session.nextRoomCheck = now
         end
     end
@@ -1623,7 +1630,7 @@ local function start(resuming)
         rearmStrengthen(tonumber(vitals.fatigue), tonumber(vitals.fatigue_max))
         local hp, hpMax = tonumber(vitals.hp), tonumber(vitals.hp_max)
         if hp and hpMax and hpMax > 0 and hp / hpMax > retreatHealth then
-            session.recoveringEscape, session.recoveryRoom = nil, nil
+            session.recoveringEscape = nil
         end
         if session.fighterRules and hp and hpMax and hpMax > 0 and hp <= hpMax * 0.90 then
             session.recoveryPunchCount = nil
@@ -1695,7 +1702,6 @@ function grind.resume(previous)
     if session.room == previous.room then
         session.escape = previous.escape
         if session.escape and session.escape.lowHealth then session.escape.crowd = false end
-        session.recoveryRoom = previous.recoveryRoom or previous.recoveryCrowdRoom
         session.recoveringEscape = previous.recoveringEscape
         session.startupArrival = previous.startupArrival
         session.sitAfterCrowdExit = previous.sitAfterCrowdExit
@@ -1730,7 +1736,7 @@ function grind.recoveryState()
         readyAt = math.max(session.readyAt, session.textReadyAt, session.gmcpReadyAt),
         escape = session.escape, startupRoom = session.startupRoom, checkStartupRoom = session.checkStartupRoom,
         startupArrival = session.startupArrival, sitAfterCrowdExit = session.sitAfterCrowdExit,
-        recoveryRoom = session.recoveryRoom, recoveringEscape = session.recoveringEscape,
+        recoveringEscape = session.recoveringEscape,
         crowdExitNeeded = session.crowdExitNeeded, dragonVigorActive = session.dragonVigorActive,
         yardPunchDone = session.yardPunchDone, yardRecovering = session.yardRecovering,
         fullRecoveryRoom = session.fullRecoveryRoom,
