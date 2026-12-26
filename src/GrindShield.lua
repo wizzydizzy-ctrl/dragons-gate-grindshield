@@ -29,7 +29,7 @@
 -- remove it when neither condition calls for armor.
 -- Monitanian Fighters punch once above 90% HP with one to five targets, and again when health
 -- recovers past 90% or the crowd shrinks.
--- Monitanian Fighters of Unknown start a Strengthen cycle below 10% fatigue and retry until one prayer succeeds.
+-- Fighters below 10% fatigue ask their own deity for Strengthen. An unanswered prayer is retried.
 -- After success, fatigue must reach 10% before another drop can start a cycle.
 -- Below 33% HP, healing takes priority over routine Vigor.
 -- Shield Use comes from incoming attacks. Position yourself within punch range.
@@ -83,6 +83,8 @@ for _, spell in ipairs(catalog.records) do
         vigorSpells[key(spell.name)] = { spell = spell, runes = runes }
     end
 end
+vigorSpells["vigor of magic"] = vigorSpells["vigor of magic"] or vigorSpells["vigor of magick"]
+vigorSpells["vigor of magick"] = vigorSpells["vigor of magick"] or vigorSpells["vigor of magic"]
 
 local grind = {}
 local session
@@ -97,7 +99,7 @@ local function character()
 end
 
 local function rearmStrengthen(fatigue, maximum)
-    if session.fighterRules and fatigue and maximum and maximum > 0 and fatigue / maximum >= 0.10 then
+    if session.prayForStrengthen and not session.prayer and fatigue and maximum and maximum > 0 and fatigue / maximum >= 0.10 then
         session.strengthenSucceeded = false
     end
 end
@@ -116,6 +118,96 @@ end
 local function issue(command, action, seconds)
     session.action, session.readyAt = action, getEpoch() + seconds
     send(command)
+end
+
+local function finishStrengthen()
+    session.prayer, session.strengthenSucceeded = nil, true
+    session.prayerNote = nil
+end
+
+local function observeStrengthen(line, now)
+    local deity = line:match("^You are an? .- follower of (.-)%.$")
+        or (line == "You have not yet dedicated to a deity." and "none")
+    if deity then session.religion = { deity = key(deity), checkedAt = now } end
+    local favors = tonumber(line:match("^You have earned (%d+) favors?%.$"))
+    if favors and session.religion and now - session.religion.checkedAt < 5 then
+        session.religion.favors = favors
+    end
+
+    local prayer = session.prayer
+    if not prayer then return end
+    local speaker, title, god, reply = line:match("^You see (%S+) call out to the (%a+) (.-)%.%s*(.*)$")
+    if speaker then
+        if (title ~= "god" and title ~= "goddess" and title ~= "deity")
+            or key(speaker) ~= key(session.name) or key(god) ~= prayer.deity then return end
+        prayer.answeredAt = now
+    elseif prayer.answeredAt and now - prayer.answeredAt < 2 then
+        reply = line
+    end
+    if reply == "Unfortunately, nothing happens!" then
+        session.prayer, session.nextStrengthen = nil, now + 0.25
+        session.readyAt = session.nextStrengthen
+        session.prayerNote = "Strengthen unanswered. Retrying."
+    elseif reply and key(reply:match("^You see a fog cover the head of (.-)%.$")) == key(session.name) then
+        finishStrengthen()
+    else
+        local response = key(reply or line)
+        if response:find("favor", 1, true) and (response:find("not enough", 1, true)
+            or response:find("insufficient", 1, true) or response:find("lack", 1, true)
+            or (response:find("enough favor", 1, true)
+                and (response:find("don't", 1, true) or response:find("do not", 1, true)))) then
+            session.prayer = nil
+            session.nextReligionCheck = now + 30
+            session.nextStrengthen = session.nextReligionCheck
+            session.prayerNote = "Strengthen needs more favor."
+        end
+    end
+end
+
+local function checkStrengthenResult(fatigue, now)
+    local prayer = session.prayer
+    if not prayer then return end
+    if prayer.answeredAt and now >= prayer.answeredAt + 0.5 and fatigue and fatigue > prayer.fatigue then
+        finishStrengthen()
+    elseif now >= session.nextStrengthen then
+        session.prayer = nil
+    end
+end
+
+local function strengthenNext(status, fatigue, energy, now)
+    if not session.prayForStrengthen or not energy or energy >= 0.10 or session.strengthenSucceeded then
+        session.prayerNote = nil
+        return false
+    end
+    if session.prayer then return true end
+    if now < session.nextStrengthen then return false end
+
+    local report = session.religion
+    local hud = hudFor(status.name)
+    local faith = hud and hud.character or {}
+    local deity = key(status.deity)
+    if deity == "" then deity = key(faith.deity) end
+    if deity == "" and report then deity = report.deity end
+    local favors = report and report.deity == deity and report.favors
+        or tonumber(status.favors) or (key(faith.deity) == deity and tonumber(faith.favors))
+    if deity ~= "" and (deity == "none" or not deity:match("^[a-z][a-z '%-]*$")) then
+        session.prayerNote = "Strengthen requires a deity."
+        return false
+    end
+    if deity == "" or favors == 0 then
+        local unavailable = deity == "" and "Waiting for your deity." or "Strengthen needs favor. Check info religion."
+        if session.prayerNote ~= unavailable then message(unavailable) end
+        session.prayerNote = unavailable
+        if now < session.nextReligionCheck then return false end
+        session.nextReligionCheck = now + 30
+        issue("info religion", "Checking deity and favors for Strengthen", 1.5)
+        return true
+    end
+    session.prayer = { deity = deity, fatigue = fatigue }
+    session.prayerNote = nil
+    session.nextStrengthen = now + 7.25
+    issue("pray " .. deity .. " strengthen me", strengthenAction, 7.25)
+    return true
 end
 
 local function itemName(value)
@@ -1292,22 +1384,8 @@ local function observe(raw)
     if session.fighterRules then
         observeFighterCrowd(line)
         observeFighterArmor(line, now)
-        local deity = line:match("^You are an? .- follower of (.-)%.$")
-            or (line == "You have not yet dedicated to a deity." and "none")
-        if deity then session.deity = key(deity) end
-        local speaker, god, prayerReply = line:match("^You see (%S+) call out to the god ([%a]+)%.%s+(.+)$")
-        local ownPrayer = session.action == strengthenAction and key(speaker) == key(session.name)
-            and key(god) == session.strengthenDeity
-        local blessed = prayerReply and prayerReply:match("^You see a fog cover the head of (.-)%.$")
-        if ownPrayer and prayerReply == "Unfortunately, nothing happens!" then
-            session.nextStrengthen = now + 0.25
-            session.readyAt = session.nextStrengthen
-            session.note = "Strengthen unanswered. Retrying."
-        elseif ownPrayer and key(blessed) == key(session.name) then
-            session.strengthening, session.strengthenSucceeded = false, true
-            session.note = nil
-        end
     end
+    if session.prayForStrengthen then observeStrengthen(line, now) end
     if session.opening then observeOpeningInventory(line) end
     if session.dragon then
         local subject = line:match("^You are (%S+) .-stage Dragon%.")
@@ -1385,6 +1463,7 @@ local function tick()
     if hp <= 0 then grind.stop("HP reached zero."); return end
 
     local now = getEpoch()
+    checkStrengthenResult(fatigue, now)
     rearmStrengthen(fatigue, fatigueMax)
     local fighterYard = session.fighterRules and session.crowd == novices
     if fighterYard then
@@ -1470,31 +1549,7 @@ local function tick()
             return
         end
     end
-    if session.strengthenDeity and energy then
-        local deity = session.deity or key(status.deity)
-        if deity == "" then
-            local hud = hudFor(status.name)
-            deity = key(hud and hud.character.deity)
-        end
-        if energy < 0.10 and deity == "" and now >= session.nextReligionCheck then
-            session.nextReligionCheck = now + 30
-            issue("info religion", "Checking deity for Strengthen", 1.5)
-            return
-        end
-        if deity ~= session.strengthenDeity then
-            session.strengthening = false
-        elseif energy < 0.10 and not session.strengthenSucceeded then
-            session.strengthening = true
-        end
-        if session.strengthening then
-            if now >= session.nextStrengthen then
-                session.note = nil
-                session.nextStrengthen = now + 7.25
-                issue("pray " .. session.strengthenDeity .. " strengthen me", strengthenAction, 7.25)
-            end
-            return
-        end
-    end
+    if strengthenNext(status, fatigue, energy, now) then return end
     if session.fighterRules and not fighterYard then
         if adjustFighterArmor(now, health) then return end
         prepareFighterRecoveryPunch(health, fatigue)
@@ -1540,7 +1595,7 @@ local function tick()
     local heal = hp < hpMax and (not session.noInjuryHP or hp < session.noInjuryHP)
     local safeYardRecovery = dragonYard and session.roomHasMobs == false
     local note
-    if session.refilling and energy and not session.dragonVigorActive and now >= session.nextVigor
+    if session.refilling and energy and not session.prayForStrengthen and not session.dragonVigorActive and now >= session.nextVigor
         and (not heal or health > 0.33 or safeYardRecovery or (fatigue < 8 and not session.recoveringEscape)) then
         local entry, slot, waiting = chooseVigor(status, data, now)
         if waiting then return end
@@ -1583,7 +1638,7 @@ local function start(resuming)
     local room = roomInfo()
     local crowd = roomCrowd(room.name)
     session = { name = status.name, dragon = profile.dragonRecovery, fighterRules = profile.fighterShield,
-        layHands = profile.shieldLayHands, strengthenDeity = profile.strengthenDeity, nextReligionCheck = 0,
+        layHands = profile.shieldLayHands, prayForStrengthen = class == "fighter" and race ~= "dragon", nextReligionCheck = 0,
         profileLabel = combatProfiles.describe(class, race, path),
         seated = position == 2 or (position == nil and sitting == true),
         upright = position == 0 or (position == nil and standing == true), lastPosition = position,
@@ -1685,10 +1740,13 @@ function grind.resume(previous)
     if session.dragon and previous.dragonVigorActive then
         session.dragonVigorActive = true
     end
-    if session.fighterRules then
-        session.strengthening = previous.strengthening
+    if session.prayForStrengthen then
+        session.prayer, session.religion = previous.prayer, previous.religion
         session.strengthenSucceeded = previous.strengthenSucceeded
         session.nextStrengthen = previous.nextStrengthen or 0
+        session.nextReligionCheck = previous.nextReligionCheck or 0
+    end
+    if session.fighterRules then
         session.fullRecoveryRoom = previous.fullRecoveryRoom
         session.yardRecovering = previous.yardRecovering
         if session.room == previous.room and session.crowd.name == (previous.crowdName or orks.name) then
@@ -1711,8 +1769,8 @@ function grind.recoveryState()
         fullRecoveryRoom = session.fullRecoveryRoom,
         crowdBiteDone = session.crowdBiteDone, crowdBiteAttempts = session.crowdBiteAttempts,
         nextCrowdBite = session.nextCrowdBite,
-        strengthening = session.strengthening, strengthenSucceeded = session.strengthenSucceeded,
-        nextStrengthen = session.nextStrengthen }
+        prayer = session.prayer, religion = session.religion, strengthenSucceeded = session.strengthenSucceeded,
+        nextStrengthen = session.nextStrengthen, nextReligionCheck = session.nextReligionCheck }
 end
 
 function grind.isRunning()
@@ -1727,7 +1785,7 @@ function grind.command(action)
         if session then grind.stop() else message("Stopped.") end
     elseif action == "status" then
         if not session then message("Stopped."); return end
-        local detail = session.note or session.action or "Waiting for an injury or low fatigue."
+        local detail = session.note or session.prayerNote or session.action or "Waiting for an injury or low fatigue."
         if session.crowdCount ~= nil and (session.dragon or session.fighterRules) then
             local label = session.crowd.plural:gsub("^%l", string.upper)
             detail = detail .. (" %s %d."):format(label, session.crowdCount)

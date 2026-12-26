@@ -7,7 +7,8 @@ Train Shield Use and recovery while the script monitors your health, fatigue, ro
 - Mudlet 5 or newer with GMCP enabled. Log in and wait for Mudlet to receive your character and vitals.
 - Ready a shield before running `grindshield start`. Start in a room where you can safely train against incoming attacks.
 - For automatic gear replacement, carry an intact spare of the same type as each piece you want replaced. For example, bring a second bone shield for a bone shield and a second leather mail for leather mail. Put spares directly in your inventory or in a carried backpack. Leave enough carrying capacity to retrieve them.
-- Magical recovery depends on your race or class and the spells and runes available to your character.
+- For Fighter prayer, be dedicated to a deity and have enough favor for Strengthen. Use `info religion` to see your deity and favor balance. The game decides whether a prayer is answered. The public guide gives no fixed favor cost for Strengthen. [Prayer and religion](https://www.dragons-gate.com/commands/misc/#pray)
+- For spell recovery, prepare an eligible self-Vigor spell, meet its Spellcasting rank, and keep your weapon hand free. Your shield can stay readied. GrindShield checks `info runespells` for prepared corridors and `info magick` for charges. It requires at least **10 weaves remaining in each elemental rune used by the spell**, and enough current fatigue to cast. The 10-weave threshold is a GrindShield rule. [Dragon's Gate spell list](https://www.dragons-gate.com/manual/characters/classes/spells/)
 
 ## Install or upgrade in Mudlet
 
@@ -33,9 +34,21 @@ grindshield rollback
 
 ## What it does
 
-- Monitors incoming damage, HP, fatigue, and roundtime while you train. It uses Treat or Lay Hands as appropriate for your character and uses supported fatigue recovery when available.
+- Monitors incoming damage, HP, fatigue, and roundtime. When injured, it sits and uses Treat, or Lay Hands for the Heart Cleric profile. When the game reports no treatable injury, it waits for further damage.
 - In the Mercenary's Guild Practice Yard, starting in an empty room prompts a search for one to four novice mercenaries with no other players present. Low-HP escape logic retries blocked exits before settling to recover.
 - Detects supported break messages for body armor and shields. It checks carried items first, opens and checks backpacks when needed, retrieves an intact spare, and verifies what ended up equipped. It can try numbered item selectors when several pieces share a keyword.
+
+### When it recovers fatigue
+
+| Character | When | Action and requirements |
+| --- | --- | --- |
+| Fighter | Below **10%** fatigue | Sends `pray <deity> strengthen me` using the current character's deity. It reads GMCP or DGHUD's character data and falls back to `info religion`. An unanswered prayer is retried when roundtime allows. One success ends the cycle until fatigue reaches at least 10% and then drops below it again. A known zero favor balance skips prayer. No rune weaves are used. |
+| RuneMage | Below **50%** fatigue, aiming for **80%** | Invokes a prepared Vigor spell for the character's circle. Vigor of Earth, for example, requires Spellcasting **3**, the Aura shape, and at least **10 Earth** and **10 Vigor** weaves. |
+| Heart Cleric | Below **30%** fatigue, continuing until **above 70%** | Vigor Touch requires Spellcasting **1**, the Touch shape, and at least **10 Vigor** weaves. |
+| Dragon | Below **33%** fatigue, including exactly **33%** in the Practice Yard | Casts Dragon Vigor once, waits for the pulses to finish, then checks fatigue again. Requires Spellcasting **2**, the Aura shape, and at least **10 Dragon** and **10 Vigor** weaves. Outside the yard, it can also cast below **50%** before readying a defensive hatchet. |
+| Other eligible casters | Below **50%** fatigue, aiming for **80%** | Uses a supported, prepared self-Vigor spell with enough charges in every required elemental rune. |
+
+Roundtime, urgent healing or movement, and missing gear can delay a recovery action. Fighters without a deity and casters without a usable Vigor spell may need to recover fatigue manually.
 
 ## What it does not do
 

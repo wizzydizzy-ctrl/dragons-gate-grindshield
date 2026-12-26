@@ -3,7 +3,7 @@
 -- Cleric path from the game or prepared spells takes priority over a combination's default path.
 local combinations = {
     monitanian = {
-        fighter = { treatAfterFight = true, fighterShield = true, strengthenDeity = "unknown" },
+        fighter = { treatAfterFight = true, fighterShield = true },
     },
     leuian = {
         cleric = { defaultPath = "cleric/heart" },
