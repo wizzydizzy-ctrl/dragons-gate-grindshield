@@ -1,10 +1,17 @@
 # GrindShield
 
-Trains Shield Use and recovery, and replaces broken armor or shields from carried spares.
+Train Shield Use and recovery while the script monitors your health, fatigue, room, and equipment.
+
+## Requirements
+
+- Mudlet 5 or newer with GMCP enabled. Log in and wait for Mudlet to receive your character and vitals.
+- Ready a shield before running `grindshield start`. Start in a room where you can safely train against incoming attacks.
+- For automatic gear replacement, carry an intact spare of the same type as each piece you want replaced. For example, bring a second bone shield for a bone shield and a second leather mail for leather mail. Put spares directly in your inventory or in a carried backpack. Leave enough carrying capacity to retrieve them.
+- Magical recovery depends on your race or class and the spells and runes available to your character.
 
 ## Install or upgrade in Mudlet
 
-Paste this line into the command bar of your Dragon's Gate profile. Requires Mudlet 5 or newer and GMCP. If your older copy asks you to stop before updating, stop it, apply this upgrade, then start it again.
+Paste this line into the command bar of your Dragon's Gate profile. If your older copy asks you to stop before updating, stop it, apply the upgrade, then start it again.
 
 ```lua
 lua installPackage("https://github.com/wizzydizzy-ctrl/dragons-gate-grindshield/releases/latest/download/GrindShieldInstaller.mpackage")
@@ -24,11 +31,17 @@ grindshield update
 grindshield rollback
 ```
 
-Ready your shield before starting. The script checks carried inventory and backpacks for spares when gear breaks.
+## What it does
 
-A bare switch flips the setting. Add `on` or `off` to set it explicitly. Run one combat package at a time. TheHunt and GrindTurning accept `wset` to select the attack style, or you can prefix it with the package command.
+- Monitors incoming damage, HP, fatigue, and roundtime while you train. It uses Treat or Lay Hands as appropriate for your character and uses supported fatigue recovery when available.
+- In the Mercenary's Guild Practice Yard, starting in an empty room prompts a search for one to four novice mercenaries with no other players present. Low-HP escape logic retries blocked exits before settling to recover.
+- Detects supported break messages for body armor and shields. It checks carried items first, opens and checks backpacks when needed, retrieves an intact spare, and verifies what ended up equipped. It can try numbered item selectors when several pieces share a keyword.
 
-TheHunt and GrindTurning save preferences by race, class, and path in the profile's `DragonGateCombat` folder. Spellcasting uses the character's actual skill and prepared spells. Public builds have starter targets and spells. Spell damage rankings use estimates. See the [public spell list](https://www.dragons-gate.com/manual/characters/classes/spells/).
+## What it does not do
+
+- It does not repair broken gear, buy replacements, or pull spares from nested containers. An absent or inaccessible spare requires manual replacement.
+- It does not hunt or loot. It is intended for training in a room you choose.
+- It cannot guarantee an escape if the room has no usable exit or the game keeps blocking movement.
 
 Stay present and able to respond while the script runs. See the [Dragon's Gate Rules of Conduct](https://dragons-gate.com/legal/rules/).
 
