@@ -35,12 +35,12 @@ grindshield rollback
 ## What it does
 
 - Monitors incoming damage, HP, fatigue, and roundtime. When injured, it sits and uses Treat, or Lay Hands for the Heart Cleric profile. When the game reports no treatable injury, it waits for further damage.
-- In the Mercenary's Guild Practice Yard, starting in an empty room above 33% HP prompts a search for one to four novice mercenaries with no other players present.
+- At startup, above 33% HP, GrindShield finds a room with at least one mob and no other players. It accepts any mob count and can use the current room if it qualifies.
 - Detects supported break messages for body armor and shields. It checks carried items first, opens and checks backpacks when needed, retrieves an intact spare, and verifies what ended up equipped. It can try numbered item selectors when several pieces share a keyword.
 
 ### When it retreats
 
-At **33% HP or less**, every race and class tries to leave a room with mobs. GrindShield prioritizes escaping over healing or fatigue recovery, tries other exits if blocked, and keeps trying until it can confirm a room with no mobs or other players. If you are already in a room with no mobs, it can recover there. A Monitanian Fighter leaving seven or more novices in the Practice Yard can settle with six or fewer novices if no other players are present.
+At **33% HP or less**, every race and class tries to leave a room with mobs. GrindShield retries blocked exits and keeps looking until it reaches a room with **zero to three mobs** and no other players. It can recover where it is if the room already has no mobs. This retreat takes priority over the startup search and normal healing.
 
 ### When it recovers fatigue
 
