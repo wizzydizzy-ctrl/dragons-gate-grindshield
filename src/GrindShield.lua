@@ -1,7 +1,7 @@
 -- grindshield start   Keep your shield readied. Check OR and punch when brawling is inactive.
 -- grindshield stop    Stop and restore the triggers that were active before starting.
 -- grindshield status  Show the current action or reason for waiting.
--- grindshield         Toggle the session. Use grindshield help for commands.
+-- grindshield         Show status. Use start and stop to control the session.
 -- Keep the DragonGate shared Lua files and catalogs beside this file.
 -- If worn body armor or a shield breaks, pause training and find an intact spare.
 -- Heart Clerics sit before the opening punch and use Lay Hands when injured.
@@ -1562,12 +1562,12 @@ end
 
 function grind.command(action)
     action = key(action)
-    if action == "start" or (action == "" and not session) then
+    if action == "start" then
         start()
-    elseif action == "stop" or action == "" then
+    elseif action == "stop" then
         if session then grind.stop() else message("Stopped.") end
-    elseif action == "status" then
-        if not session then message("Stopped."); return end
+    elseif action == "" or action == "status" then
+        if not session then message("Stopped. Type grindshield start to begin."); return end
         local detail = session.note or session.prayerNote or session.action or "Waiting for an injury or low fatigue."
         if session.crowdCount ~= nil and (session.dragon or session.fighterRules) then
             local label = session.crowd.plural:gsub("^%l", string.upper)

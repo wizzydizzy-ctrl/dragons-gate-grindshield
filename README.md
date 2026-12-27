@@ -22,6 +22,8 @@ The same line installs GrindShield on a fresh profile, upgrades the older local 
 
 ## Commands
 
+Type `grindshield` by itself to see its status. Use `grindshield start` and `grindshield stop` to control the session.
+
 ```text
 grindshield start
 grindshield stop
