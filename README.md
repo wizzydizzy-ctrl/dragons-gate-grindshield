@@ -6,7 +6,7 @@ Train Shield Use and recovery while the script monitors your health, fatigue, ro
 
 - Mudlet 5 or newer with GMCP enabled. Log in and wait for Mudlet to receive your character and vitals.
 - Ready a shield before running `grindshield start`. Start in a room where you can safely train against incoming attacks.
-- For automatic gear replacement, carry an intact spare of the same type as each piece you want replaced. For example, bring a second bone shield for a bone shield and a second leather mail for leather mail. Put spares directly in your inventory or in a carried backpack. Leave enough carrying capacity to retrieve them.
+- For automatic gear replacement, carry an intact spare in your inventory or in a carried backpack. GrindShield looks for a matching shield. For body armor it checks for a match first, followed by leather mail or a light soft leather breastplate. Leave enough carrying capacity to retrieve the spare.
 - For Fighter prayer, be dedicated to a deity and have enough favor for Strengthen. Use `info religion` to see your deity and favor balance. The game decides whether a prayer is answered. The public guide gives no fixed favor cost for Strengthen. [Prayer and religion](https://www.dragons-gate.com/commands/misc/#pray)
 - For spell recovery, prepare an eligible self-Vigor spell, meet its Spellcasting rank, and keep your weapon hand free. Your shield can stay readied. GrindShield checks `info runespells` for prepared corridors and `info magick` for charges. It requires at least **10 weaves remaining in each elemental rune used by the spell**, and enough current fatigue to cast. The 10-weave threshold is a GrindShield rule. [Dragon's Gate spell list](https://www.dragons-gate.com/manual/characters/classes/spells/)
 

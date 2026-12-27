@@ -257,6 +257,36 @@ local function armorChoices(items, wanted, keyword)
     return choices
 end
 
+local spareBodyArmor = { "leather mail", "light soft leather breastplate" }
+
+local function gearKeyword(item)
+    return objectKeywords[item] or item:match("([a-z][a-z%-]*)$")
+end
+
+local function acceptsReplacement(work, item)
+    if intactArmor(item, work.wanted) then return true end
+    if work.slot == "(body armor)" then
+        for _, spare in ipairs(spareBodyArmor) do
+            if intactArmor(item, spare) then return true end
+        end
+    end
+    return false
+end
+
+local function replacementChoices(items, work)
+    local choices = armorChoices(items, work.wanted, work.keyword)
+    if work.slot == "(body armor)" then
+        for _, spare in ipairs(spareBodyArmor) do
+            if spare ~= work.wanted then
+                for _, selector in ipairs(armorChoices(items, spare, gearKeyword(spare))) do
+                    choices[#choices + 1] = selector
+                end
+            end
+        end
+    end
+    return choices
+end
+
 local function isShield(item)
     return item:match("%f[%a]shield%f[%A]") or item:match("%f[%a]buckler%f[%A]")
         or item:match("%f[%a]targe%f[%A]")
@@ -264,7 +294,7 @@ end
 
 local function queueGearReplacement(item, shield)
     local wanted = armorType(itemName(item))
-    local keyword = objectKeywords[wanted] or wanted:match("([a-z][a-z%-]*)$")
+    local keyword = gearKeyword(wanted)
     if not wanted:match("^[a-z][a-z0-9 '%-]*$") or not keyword or not keyword:match("^[a-z][a-z%-]*$") then return end
     local slot = shield and "(shield arm)" or "(body armor)"
     if session.gearReplacement and session.gearReplacement.slot == slot then return end
@@ -289,9 +319,12 @@ local function observeGearReplacement(line, now)
     if usedShield and isShield(itemName(usedShield)) then session.lastShield = itemName(usedShield) end
     local strapped = line:match("^You strap the (.+) to your [%a ]+ arm%.$")
     if strapped then session.lastShield = itemName(strapped) end
-    local removedShield = line:match("^You remove your (.+)%.$")
-    if removedShield and isShield(itemName(removedShield)) and not session.gearReplacement then
+    local removed = line:match("^You remove your (.+)%.$")
+    if removed and isShield(itemName(removed)) and not session.gearReplacement then
         session.lastShield = nil
+    end
+    if session.replacementArmor and removed and armorType(itemName(removed)) == session.replacementArmor then
+        session.replacementArmor = nil
     end
 
     if line == "Items equipped:" then session.readingEquipped = true end
@@ -302,16 +335,23 @@ local function observeGearReplacement(line, now)
     end
 
     local broken = line:match("^Your (.+) absorbs .- and is ruined!$")
-    local failedShield = line:match(" by your (.-), and is ruined!$")
+    local failedGear = line:match(" by your (.-), and is ruined!$")
         or line:match("^Your (.-) just broke!$") or line:match("^Your (.-) breaks!$")
         or line:match("^Your (.-) shatters[!.]$") or line:match("^Your (.-) is ruined!$")
         or line:match("^Your (.-) falls apart!$")
     if broken then
         local item = itemName(broken)
+        if armorType(item) == session.replacementArmor then session.replacementArmor = nil end
         queueGearReplacement(item, isShield(item))
-    elseif failedShield and isShield(itemName(failedShield)) then
-        session.shieldChecked = true
-        queueGearReplacement(failedShield, true)
+    elseif failedGear then
+        local item = armorType(itemName(failedGear))
+        if isShield(item) then
+            session.shieldChecked = true
+            queueGearReplacement(item, true)
+        elseif item == spareBodyArmor[1] or item == spareBodyArmor[2] then
+            if item == session.replacementArmor then session.replacementArmor = nil end
+            queueGearReplacement(item, false)
+        end
     end
 
     local work = session.gearReplacement
@@ -367,7 +407,7 @@ local function observeGearReplacement(line, now)
             local items = {}
             local list = work.contents:gsub("%.$", ""):gsub("%s+and%s+", ",")
             for entry in list:gmatch("[^,]+") do items[#items + 1] = itemName(entry) end
-            work.inside = armorChoices(items, work.wanted, work.keyword)
+            work.inside = replacementChoices(items, work)
             work.contents, work.waiting = nil, nil
             session.readyAt = now + 0.25
         end
@@ -375,11 +415,10 @@ local function observeGearReplacement(line, now)
         local item = line:match("^You remove the (.+) from your .-backpack%.$")
         if item or line == "I don't see what you are referring to." or line:match("^You see no ") then
             work.waiting, work.inventory = nil, nil
-            if not item or #work.inside == 0 then
-                work.packIndex, work.inside = work.packIndex + 1, nil
-            end
+            if not work.inside or #work.inside == 0 then work.packIndex, work.inside = work.packIndex + 1, nil
+            elseif item then work.inside = nil end -- Removing an item can change the remaining ordinals.
             session.readyAt = now + 0.25
-            if item and intactArmor(itemName(item), work.wanted) then
+            if item and acceptsReplacement(work, itemName(item)) then
                 work.tried = {}
             end
         end
@@ -419,11 +458,14 @@ local function replaceGear(now)
         elseif work.waiting == "wear" or work.waiting == "get" or work.waiting == "remove" then
             work.inventory = nil
             if work.waiting == "remove" then work.justWorn = nil end
-            if work.waiting == "get" then work.packIndex = work.packIndex + 1 end
+            if work.waiting == "get" and not (work.inside and #work.inside > 0) then
+                work.packIndex = work.packIndex + 1
+            end
         elseif work.waiting == "look" then
             work.packIndex = work.packIndex + 1
         end
-        work.waiting, work.contents, work.inside = nil, nil, nil
+        if work.waiting ~= "get" or not (work.inside and #work.inside > 0) then work.inside = nil end
+        work.waiting, work.contents = nil, nil
     end
 
     local function request(command, waiting, action)
@@ -436,13 +478,16 @@ local function replaceGear(now)
     local equippedItem = inventory.equippedItem
     local slotName = work.slot:sub(2, -2)
     if equippedItem then
-        if intactArmor(equippedItem, work.wanted) then
+        if acceptsReplacement(work, equippedItem) then
             if work.slot == "(shield arm)" then session.shieldChecked = true end
+            if work.slot == "(body armor)" then
+                session.replacementArmor = not intactArmor(equippedItem, work.wanted) and armorType(equippedItem) or nil
+            end
             finishGearReplacement("Verified " .. equippedItem .. " in the " .. slotName .. " slot.")
         else
             local worn = equippedItem == work.justWorn and armorType(equippedItem)
                 or (armorType(equippedItem) == work.wanted and not intactArmor(equippedItem, work.wanted) and work.wanted)
-            local keyword = worn and (objectKeywords[worn] or worn:match("([a-z][a-z%-]*)$"))
+            local keyword = worn and gearKeyword(worn)
             if keyword and keyword:match("^[a-z][a-z%-]*$") then
                 local index, selector = 0, nil
                 for _, item in ipairs(inventory.worn) do
@@ -461,7 +506,7 @@ local function replaceGear(now)
         return pending and next(pending) ~= nil
     end
 
-    local choices = armorChoices(inventory.carried, work.wanted, work.keyword)
+    local choices = replacementChoices(inventory.carried, work)
     for _, selector in ipairs(choices) do
         if not work.tried[selector] then
             work.tried[selector] = true
@@ -962,6 +1007,7 @@ local function checkEquipment(now)
 end
 
 local function adjustFighterArmor(now, health)
+    if session.replacementArmor then return false end
     local count = session.crowdCount
     local shouldWear = session.crowd == novices or (count and (health < 0.50 or count > fighterArmorCount))
     if not shouldWear then
@@ -1018,6 +1064,7 @@ local function adjustDragonHatchet(status, data, health, energy, now)
 end
 
 local function adjustDragonMail(now, health)
+    if session.replacementArmor then return false end
     if session.mailAttempt and session.mailAttempt <= now then
         session.mailAttempt, session.mailWorn, session.canWearMail = nil, nil, nil
     end
@@ -1777,6 +1824,7 @@ function grind.resume(previous)
     start(true)
     if not session or not previous then return end
     if previous.readyAt then session.readyAt = math.max(session.readyAt, previous.readyAt) end
+    session.replacementArmor = previous.replacementArmor
     session.checkStartupRoom = previous.checkStartupRoom
     if session.room == previous.room then
         session.escape = previous.escape
@@ -1815,6 +1863,7 @@ function grind.recoveryState()
         startupArrival = session.startupArrival, sitAfterCrowdExit = session.sitAfterCrowdExit,
         recoveringEscape = session.recoveringEscape,
         crowdExitNeeded = session.crowdExitNeeded, dragonVigorActive = session.dragonVigorActive,
+        replacementArmor = session.replacementArmor,
         yardRecovering = session.yardRecovering,
         fullRecoveryRoom = session.fullRecoveryRoom,
         crowdBiteDone = session.crowdBiteDone, crowdBiteAttempts = session.crowdBiteAttempts,
