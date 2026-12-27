@@ -1,4 +1,4 @@
--- grindshield start   Keep your shield readied. Remove the weapon and punch a mob once.
+-- grindshield start   Keep your shield readied. Check OR and punch when brawling is inactive.
 -- grindshield stop    Stop and restore the triggers that were active before starting.
 -- grindshield status  Show the current action or reason for waiting.
 -- grindshield         Toggle the session. Use grindshield help for commands.
@@ -13,7 +13,7 @@
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
 -- On startup, look for a room with at least one mob and no other players.
 -- Only the novices are targets there. If "mercenary" is ambiguous, skip the attack.
--- In the yard, Monitanian Fighters keep copper armor on and use one opening punch per room.
+-- In the yard, Monitanian Fighters keep copper armor on.
 -- During a low-health retreat, settle in a new room with fewer than four mobs and no other players.
 -- A low-health retreat keeps trying exits until a suitable room is confirmed.
 -- Reaching full HP after being injured starts a search only if the yard has no novices left.
@@ -25,8 +25,7 @@
 -- With a living target present, Monitanian Fighters bite once at five or more or below 33% HP.
 -- Monitanian Fighters equip copper armor at five or more or below 50% HP.
 -- Once equipped, intact armor stays on until the player removes it.
--- Monitanian Fighters punch once above 90% HP with one to five targets, and again when health
--- recovers past 90% or the crowd shrinks.
+-- An OR of 6 or below indicates brawling. Defensive Bite and hatchet use take priority until safe.
 -- Fighters below 10% fatigue ask their own deity for Strengthen. An unanswered prayer is retried.
 -- After success, fatigue must reach 10% before another drop can start a cycle.
 -- Below 33% HP, healing takes priority over routine Vigor.
@@ -53,6 +52,12 @@ local fighterArmorCount = 4
 local fighterLeaveAt = 7
 local retreatHealth = 0.33
 local recoveryMaxMobs = 3
+local brawlingMaxOR = 6
+local ratingRefresh = 90
+local punchRankMoves = {
+    ["You must advance to that target."] = "advance",
+    ["You must retreat to that target."] = "retreat",
+}
 local strengthenAction = "Praying for Strengthen"
 local crowdBiteAction = "Using Bite for defense"
 local orks = { name = "ork", plural = "orks", keyword = "ork" }
@@ -114,8 +119,14 @@ local function characterProfile(status, hud)
 end
 
 local function issue(command, action, seconds)
-    session.action, session.readyAt = action, getEpoch() + seconds
+    session.action, session.command, session.readyAt = action, command, getEpoch() + seconds
+    session.timedReply = nil
+    if command:match("^bite ") or command:match("^punch ") then session.ratingCheckedAt = nil end
     send(command)
+end
+
+local function releaseCommand(now)
+    session.readyAt = math.min(session.readyAt, now + 0.25)
 end
 
 local function finishStrengthen()
@@ -654,7 +665,7 @@ local function observeRoom(line, exits, now)
                 if view.count > 0 then view.crowdTarget = openingTarget(entries, novices.keyword, novices.name) end
                 view.target = view.crowdTarget
             else
-                if session.opening or session.startupRoom then view.target = openingTarget(entries) end
+                view.target = openingTarget(entries)
                 if session.fighterRules and view.count > 0 then view.crowdTarget = openingTarget(entries, orks.keyword) end
             end
             view.list = nil
@@ -662,14 +673,12 @@ local function observeRoom(line, exits, now)
         if exits then
             if session.crowd ~= view.crowd then
                 session.crowdBiteDone, session.crowdBiteAttempts, session.nextCrowdBite = false, 0, 0
-                session.recoveryPunchCount = nil
             end
             session.crowd, session.crowdCount, session.roomView = view.crowd, view.count, nil
             session.observedRoom, session.roomMobCount = id, not view.list and view.mobCount or nil
             if session.roomMobCount ~= nil then session.roomHasMobs = session.roomMobCount > 0
             else session.roomHasMobs = nil end
             session.roomHasPlayers = view.hasPlayers
-            if session.opening then session.opening.view = view end
             session.crowdTarget, session.roomTarget = view.crowdTarget, view.target
             if session.fighterRules then session.checkCrowd = false end
             session.roomObservedAt = now
@@ -707,7 +716,6 @@ local function observeFighterCrowd(line)
         session.crowdCount, session.crowdTarget = nil, nil
         if not session.checkCrowd then session.nextRoomCheck = 0 end
         session.checkCrowd = true
-        if session.opening then session.opening.view, session.opening.lookUntil = nil, nil end
     elseif session.crowdTarget and session.action == crowdBiteAction
         and (line == "You try to bite the " .. mob .. "!" or line:match("^You try to bite the %d+%a+ " .. mob .. "!$")) then
         session.crowdBiteDone = true
@@ -852,12 +860,6 @@ local function openWithPunch(data, now, health)
         session.opening = nil
         return false
     end
-    if session.dragon and health < 0.40 then
-        session.opening = nil
-        return false
-    end
-    if health <= 0.33 then return false end
-
     if data.weapon_readied == true then
         if not opening.inventoryUntil then
             opening.inventoryUntil = now + 5
@@ -881,28 +883,13 @@ local function openWithPunch(data, now, health)
         end
         message("Could not confirm the weapon was removed. Skipping the opening punch.")
     elseif data.weapon_readied == false then
-        if opening.view and opening.view.room == room then
-            local target = opening.recovery and opening.view.crowdTarget or opening.view.target
-            if target then
-                session.opening = nil
-                if opening.recovery then
-                    session.recoveryPunchCount = session.crowdCount
-                    session.crowdBiteDone, session.crowdBiteAttempts, session.nextCrowdBite = false, 0, 0
-                end
-                issue("punch " .. target, opening.recovery and "Punching again after recovery" or "Opening with an unarmed punch", 4.25)
-                return true
-            end
-        elseif not opening.lookUntil then
-            opening.lookUntil = now + 5
-            session.nextRoomCheck = opening.lookUntil
-            issue("look", "Looking for a mob to punch", 1.5)
-            return true
-        elseif now < opening.lookUntil then
-            return true
-        end
+        session.opening = nil
+        session.nextRatingCheck, session.nextBrawlPunch = now + 4.25, now + 15
+        issue("punch " .. opening.target, "Punching to switch to brawling", 4.25)
+        return true
     end
-    if opening.recovery then session.recoveryPunchCount = session.crowdCount end
     session.opening = nil
+    session.nextBrawlPunch = now + 15
     return false
 end
 
@@ -911,7 +898,6 @@ local function fighterBiteNext(now, health, fatigue)
     if count == nil then
         if session.checkCrowd and now >= session.nextRoomCheck then
             session.nextRoomCheck = now + 10
-            if session.opening then session.opening.lookUntil = now + 5 end
             issue("look", "Counting " .. session.crowd.plural .. "", 1.5)
             return true
         end
@@ -923,7 +909,6 @@ local function fighterBiteNext(now, health, fatigue)
     end
     if health > 0.90 and count <= fighterBiteCount then return false end
 
-    if session.opening and not session.opening.recovery then session.opening = nil end
     if not session.crowdTarget or session.crowdBiteDone or session.crowdBiteAttempts >= 2
         or now < session.nextCrowdBite or (fatigue and fatigue <= 0) then return false end
     session.crowdBiteAttempts = session.crowdBiteAttempts + 1
@@ -960,29 +945,6 @@ local function adjustFighterArmor(now, health)
     session.copperAttempt, session.nextCopperChange = now + delay + 2, now + 20
     issue("wear " .. (session.copperSelector or "armor"), "Putting on copper armor", delay)
     return true
-end
-
-local function prepareFighterRecoveryPunch(health, fatigue)
-    local count = session.crowdCount
-    if health <= 0.90 or (count and (count == 0 or count > fighterBiteCount)) then
-        session.recoveryPunchCount = nil
-    end
-    if count and count <= fighterBiteCount and session.crowdTarget and health > 0.90
-        and (not session.recoveryPunchCount or count < session.recoveryPunchCount)
-        and (not fatigue or fatigue > 0) then
-        local room = tonumber(roomInfo().num)
-        if not session.opening or not session.opening.recovery then
-            local opening = session.opening
-            session.opening = { room = room, recovery = true }
-            if opening and opening.inventoryUntil then
-                session.opening.inventoryUntil, session.opening.inventoryRead = opening.inventoryUntil, opening.inventoryRead
-                session.opening.weapon, session.opening.removeUntil = opening.weapon, opening.removeUntil
-            end
-        end
-        session.opening.view = { room = room, crowdTarget = session.crowdTarget }
-    elseif session.opening and session.opening.recovery then
-        session.opening = nil
-    end
 end
 
 local function adjustDragonHatchet(status, data, health, energy, now)
@@ -1091,6 +1053,55 @@ local function roomHasOtherPlayers()
     return false
 end
 
+local function maintainBrawling(data, now, health, fatigue)
+    local count = session.roomMobCount
+    local defensiveBite = session.fighterRules and session.crowd ~= novices and session.crowdCount
+        and (session.crowdCount > fighterBiteCount or (health <= 0.90 and session.crowdCount >= fighterBiteCount))
+    local defensiveHatchetInUse = session.dragon and session.crowd ~= novices and session.hatchetReadied and health <= 0.90
+    if health <= retreatHealth or (session.dragon and health < 0.40) or session.recoveringEscape
+        or defensiveBite or defensiveHatchetInUse
+        or (session.crowd == novices and session.fighterRules and (session.crowdCount or 0) >= fighterLeaveAt)
+        or roomHasOtherPlayers() or (fatigue and fatigue <= 0) then
+        session.opening, session.punchRankMove = nil, nil
+        return false
+    end
+    if session.observedRoom ~= session.room or count == nil then
+        if now < session.nextRoomCheck then return false end
+        session.nextRoomCheck = now + 5
+        issue("look", "Checking for a training target", 1.5)
+        return true
+    end
+    if count == 0 or not session.roomTarget then
+        session.opening, session.punchRankMove = nil, nil
+        return false
+    end
+    if data.weapon_readied == nil then return false end
+    if session.punchRankMove and count == 1 then
+        local move = session.punchRankMove
+        session.punchRankMove = nil
+        issue(move .. " " .. session.roomTarget, "Moving into punching range", 0.75)
+        return true
+    end
+    session.punchRankMove = nil
+    if not session.ratingCheckedAt or now >= session.ratingCheckedAt + ratingRefresh then
+        if now < session.nextRatingCheck then return false end
+        session.nextRatingCheck = now + 15
+        issue("stat", "Checking OR and DR", 1.25)
+        return true
+    end
+    if session.offensiveRating <= brawlingMaxOR or now < session.nextBrawlPunch then
+        session.opening = nil
+        return false
+    end
+    if session.layHands and not session.seated then
+        issue("sit", "Sitting before punching", 1.25)
+        return true
+    end
+    session.opening = session.opening or { room = session.room }
+    session.opening.target = session.roomTarget
+    return openWithPunch(data, now, health)
+end
+
 local function canSettleAfterCrowdExit()
     if session.crowd == novices then
         return session.crowdCount ~= nil and session.crowdCount < fighterLeaveAt and not roomHasOtherPlayers()
@@ -1181,7 +1192,7 @@ local function escapeNext(crowdEscape, lowHealth)
     if escape.arrived then
         if session.observedRoom ~= id or (session.roomObservedAt or 0) < escape.arrived
             or ((escape.lowHealth or escape.startup) and session.roomMobCount == nil) then
-            if getEpoch() < escape.arrived + 1 then return true end
+            if now < escape.arrived + 1 then return true end
             if not escape.checked then
                 escape.checked = true
                 issue("look", "Checking the room for mobs", 1.5)
@@ -1313,13 +1324,41 @@ local function observe(raw)
     local line = raw:match("^[%s%c]*(.-)[%s%c]*$")
     local now = getEpoch()
     local delay = tonumber(line:match("^%[(%d+%.?%d*) sec%. delay%]$"))
-    if delay then session.textReadyAt = now + delay + 0.25; return end
+    if delay then
+        session.textReadyAt = now + delay + 0.25
+        if session.timedReply then releaseCommand(now); session.timedReply = nil end
+        return
+    end
+
+    local offensive, defensive = line:match("^OR:%s*([+-]?%d+)%s+DR:%s*([+-]?%d+)")
+    if offensive then
+        session.offensiveRating, session.defensiveRating = tonumber(offensive), tonumber(defensive)
+        session.ratingCheckedAt = now
+        if session.command == "stat" then releaseCommand(now) end
+    end
+    local command = session.command or ""
+    if (command:match("^punch ") and line:match("^You punch at the .+!$"))
+        or (command:match("^treat ") and line == "You tend your wounds.")
+        or (command:match("^lay hands on ") and line == "You place your hands upon your chest and pray for a moment.") then
+        session.timedReply = true
+    elseif command:match("^punch ") and (punchRankMoves[line]
+        or line == "You must move closer to your opponent's rank to engage in combat."
+        or line == "I don't see what you are referring to." or line == "You must stand up first!") then
+        session.ratingCheckedAt = session.offensiveRating and now or nil
+        if punchRankMoves[line] and session.roomMobCount == 1 and now >= (session.nextPunchRankMove or 0) then
+            session.punchRankMove, session.nextPunchRankMove = punchRankMoves[line], now + 15
+            session.nextBrawlPunch = now
+        end
+        releaseCommand(now)
+    end
 
     if line == "You sit down." or line == "You sit up." or line == "You are already seated!"
         or line == "You are already sitting!" or line == "You are seated." then
         session.seated, session.upright = true, false
+        if command == "sit" then releaseCommand(now) end
     elseif line == "You stand up." or line == "You are already standing!" then
         session.seated, session.upright = false, true
+        if command == "stand" then releaseCommand(now) end
     elseif line == "You lie down." or line == "You settle in to rest." then
         session.seated, session.upright = false, false
     elseif line:match("^Your .- takes %d+ points? of .- damage[!.]$") then
@@ -1339,9 +1378,11 @@ local function observe(raw)
     observeGearReplacement(line, now)
     observeRoom(line, exits, now)
     if session.observedRoom == tonumber(roomInfo().num) then
+        local attackerOrdinal = tonumber(line:match("^The (%d+)%a+ .+ at you!$"))
         if line:match("^An? .- enters[,%.]") or line:match("^%S+ .- just wandered in ")
             or line:match("^The .- wanders %a+[.!]$") or line:match("^The .- turns and runs %a+!$")
-            or line:match("^But the .- is dead!$")
+            or line:match("^The .- leaves %a+[.!]$") or line:match("^But the .- is dead!$")
+            or (attackerOrdinal and session.roomMobCount and attackerOrdinal > session.roomMobCount)
             or (session.roomMobCount == 0 and (line:match("^The .+ at you!$")
                 or line:match("^Your .- takes %d+ points? of .- damage[!.]$"))) then
             session.roomHasMobs, session.roomMobCount = nil, nil
@@ -1460,7 +1501,7 @@ local function tick()
         session.checkStartupRoom = nil
         if not canStartTrainingHere() then
             session.startupRoom = session.room
-            session.opening = nil
+            session.opening, session.punchRankMove = nil, nil
         end
     end
     if session.startupRoom or session.startupArrival or (session.fighterRules
@@ -1483,9 +1524,6 @@ local function tick()
                 return
             end
             if session.seated then
-                if session.startupArrival then
-                    session.opening = { room = session.room, view = { room = session.room, target = session.roomTarget } }
-                end
                 session.sitAfterCrowdExit, session.nextCrowdSit, session.startupArrival = nil, nil, nil
             end
         end
@@ -1518,31 +1556,8 @@ local function tick()
     if strengthenNext(status, fatigue, energy, now) then return end
     if session.fighterRules and not fighterYard and not session.recoveringEscape then
         if adjustFighterArmor(now, health) then return end
-        prepareFighterRecoveryPunch(health, fatigue)
-        if not (session.opening and session.opening.recovery) and fighterBiteNext(now, health, fatigue) then return end
+        if fighterBiteNext(now, health, fatigue) then return end
     end
-    if fighterYard then
-        local count = session.crowdCount
-        if health > retreatHealth and count and count < fighterLeaveAt and session.crowdTarget and not session.yardPunchDone
-            and not session.escape and not session.crowdExitNeeded and not session.fullRecoveryRoom
-            and not roomHasOtherPlayers() and (not fatigue or fatigue > 0) then
-            local room = tonumber(roomInfo().num)
-            session.opening = session.opening or { room = room }
-            session.opening.view = { room = room, target = session.crowdTarget }
-            local waiting = openWithPunch(data, now, health)
-            if not session.opening then session.yardPunchDone = true end
-            if waiting then return end
-        else
-            session.opening = nil
-        end
-    elseif dragonYard then
-        session.opening = nil
-    end
-    if session.layHands and session.opening and not session.seated then
-        issue("sit", "Sitting before the opening punch", 1.25)
-        return
-    end
-    if not fighterYard and openWithPunch(data, now, health) then return end
     if energy then
         if session.dragon then
             session.refilling = energy < 0.33 or (session.crowd == novices and energy <= 0.33)
@@ -1571,6 +1586,8 @@ local function tick()
         end
         note = slot
     end
+
+    if maintainBrawling(data, now, health, fatigue) then return end
 
     if heal and (not fatigue or fatigue > 0) then
         if not session.seated then
@@ -1612,9 +1629,9 @@ local function start(resuming)
         lookRequests = {},
         gmcpReadyAt = now + roundtime, lastRoundtime = roundtime, nextVigor = 0,
         nextCorridors = 0, nextRunes = 0, nextStrengthen = 0, room = tonumber(room.num), crowd = crowd,
-        opening = not resuming and { room = tonumber(room.num) } or nil,
         checkStartupRoom = not resuming,
         nextRoomCheck = 0, nextGearCheck = 0, nextMailChange = 0, nextHatchetChange = 0, nextCopperChange = 0,
+        nextRatingCheck = 0, nextBrawlPunch = 0, ratingWeaponReadied = data.weapon_readied,
         crowdBiteAttempts = 0, nextCrowdBite = 0, checkCrowd = resuming or crowd == novices,
         lastWeaponReadied = data.weapon_readied }
     if data.weapon_readied == false then session.hatchetReadied = false end
@@ -1632,8 +1649,12 @@ local function start(resuming)
         if hp and hpMax and hpMax > 0 and hp / hpMax > retreatHealth then
             session.recoveringEscape = nil
         end
-        if session.fighterRules and hp and hpMax and hpMax > 0 and hp <= hpMax * 0.90 then
-            session.recoveryPunchCount = nil
+        if session.ratingWeaponReadied ~= vitals.weapon_readied then
+            session.ratingWeaponReadied, session.ratingCheckedAt = vitals.weapon_readied, nil
+            session.nextRatingCheck = getEpoch()
+            if (session.command or ""):match("^remove ") and vitals.weapon_readied == false then
+                releaseCommand(getEpoch())
+            end
         end
         if session.dragon and session.lastWeaponReadied ~= vitals.weapon_readied then
             session.lastWeaponReadied = vitals.weapon_readied
@@ -1649,6 +1670,9 @@ local function start(resuming)
         if currentPosition and currentPosition ~= session.lastPosition then
             session.lastPosition = currentPosition
             session.upright, session.seated = currentPosition == 0, currentPosition == 2
+            if (session.command == "stand" and session.upright) or (session.command == "sit" and session.seated) then
+                releaseCommand(getEpoch())
+            end
         end
     end)
     session.events[2] = registerAnonymousEventHandler("sysDisconnectionEvent", function() grind.stop("Disconnected.") end)
@@ -1657,13 +1681,11 @@ local function start(resuming)
         local info = roomInfo()
         local id, crowd = tonumber(info.num), roomCrowd(info.name)
         if id ~= session.room then
-            if session.fighterRules and (session.crowd == novices or crowd == novices) then session.opening = nil end
-            session.yardPunchDone = nil
+            session.opening, session.punchRankMove, session.nextPunchRankMove = nil, nil, nil
             session.room, session.crowd, session.crowdCount, session.roomView = id, crowd, nil, nil
             session.observedRoom, session.roomHasMobs, session.roomHasPlayers = nil, nil, nil
             session.roomMobCount, session.roomTarget = nil, nil
             session.crowdTarget, session.crowdBiteDone, session.crowdBiteAttempts, session.nextCrowdBite = nil, false, 0, 0
-            session.recoveryPunchCount = nil
             session.checkCrowd = true
             session.nextRoomCheck = getEpoch() + 1
         end
@@ -1684,6 +1706,11 @@ local function start(resuming)
     session.events[#session.events + 1] = registerAnonymousEventHandler("sysDataSendRequest", function(_, command)
         command = key(command)
         local verb, argument = command:match("^(%a+)%s+(%a+)$")
+        if command:match("^bite%s") or command:match("^kill%s") or command:match("^claw%s")
+            or command:match("^fire%s") or command:match("^martial%s") or command:match("^punch%s") then
+            session.ratingCheckedAt = nil
+            if command ~= session.command then session.nextRatingCheck = getEpoch() end
+        end
         if (verb == "l" or verb == "look") and (opposites[argument] or shortDirections[argument]) then
             table.insert(session.lookRequests, "adjacent")
         elseif command == "l" or command == "look" then
@@ -1721,24 +1748,22 @@ function grind.resume(previous)
         session.fullRecoveryRoom = previous.fullRecoveryRoom
         session.yardRecovering = previous.yardRecovering
         if session.room == previous.room and session.crowd.name == (previous.crowdName or orks.name) then
-            session.yardPunchDone = previous.yardPunchDone
             session.crowdBiteDone = previous.crowdBiteDone
             session.crowdBiteAttempts = previous.crowdBiteAttempts
             session.nextCrowdBite = previous.nextCrowdBite
-            session.recoveryPunchCount = previous.recoveryPunchCount
         end
     end
 end
 
 function grind.recoveryState()
     if not session then return end
-    return { room = session.room, crowdName = session.crowd.name, recoveryPunchCount = session.recoveryPunchCount,
+    return { room = session.room, crowdName = session.crowd.name,
         readyAt = math.max(session.readyAt, session.textReadyAt, session.gmcpReadyAt),
         escape = session.escape, startupRoom = session.startupRoom, checkStartupRoom = session.checkStartupRoom,
         startupArrival = session.startupArrival, sitAfterCrowdExit = session.sitAfterCrowdExit,
         recoveringEscape = session.recoveringEscape,
         crowdExitNeeded = session.crowdExitNeeded, dragonVigorActive = session.dragonVigorActive,
-        yardPunchDone = session.yardPunchDone, yardRecovering = session.yardRecovering,
+        yardRecovering = session.yardRecovering,
         fullRecoveryRoom = session.fullRecoveryRoom,
         crowdBiteDone = session.crowdBiteDone, crowdBiteAttempts = session.crowdBiteAttempts,
         nextCrowdBite = session.nextCrowdBite,
@@ -1775,6 +1800,10 @@ function grind.command(action)
                 detail = detail .. (session.copperWorn and " Copper armor on." or " Copper armor off.")
             end
             if session.crowdBiteDone then detail = detail .. " Bite used." end
+        end
+        if session.ratingCheckedAt then
+            detail = detail .. (" OR %d, DR %d. %s"):format(session.offensiveRating, session.defensiveRating,
+                session.offensiveRating <= brawlingMaxOR and "Brawling active." or "Brawling inactive.")
         end
         message(session.name .. " is grinding with " .. (session.layHands and "Lay Hands" or "Treat") .. ". " .. detail
             .. "\nProfile: " .. session.profileLabel .. ".")
