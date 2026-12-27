@@ -56,6 +56,8 @@ At **33% HP or less**, every race and class checks the current room. With **zero
 
 Roundtime, urgent healing or movement, and missing gear can delay a recovery action. Fighters without a deity and casters without a usable Vigor spell may need to recover fatigue manually.
 
+With DGHUD, GrindShield can reuse a recent rune report for the current character. It tracks confirmed casts and requests `info magick` when counts get near the minimum, a cast is rejected for insufficient charges, or the report expires.
+
 ## What it does not do
 
 - It does not repair broken gear, buy replacements, or pull spares from nested containers. An absent or inaccessible spare requires manual replacement.

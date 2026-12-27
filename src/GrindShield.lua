@@ -54,6 +54,8 @@ local retreatHealth = 0.33
 local recoveryMaxMobs = 3
 local brawlingMaxOR = 6
 local ratingRefresh = 90
+local vigorMinimumWeaves = 10
+local runeRefreshInterval = 90
 local punchRankMoves = {
     ["You must advance to that target."] = "advance",
     ["You must retreat to that target."] = "retreat",
@@ -511,8 +513,30 @@ end
 local function checkRunes(now)
     if now < session.nextRunes then return false end
     session.nextRunes = now + 20
+    session.runeCheckUntil = now + 3
     issue("info magick", "Checking rune charges", 1.5)
     return true
+end
+
+local function readHudRunes(hud, now)
+    local stamp = hud and hud.runes_read_at
+    if type(stamp) ~= "number" or stamp == session.runeHudStamp or stamp > now or now - stamp >= runeRefreshInterval
+        or stamp <= (session.runeInvalidatedAt or 0) or stamp <= math.floor(session.runeAt or 0)
+        or not hud.runes or type(hud.runes.items) ~= "table" then return end
+    local counts = {}
+    for _, item in ipairs(hud.runes.items) do
+        if type(item.name) == "string" and type(item.remaining) == "number" and item.remaining >= 0 then
+            counts[runeKey(item.name)] = item.remaining
+        end
+    end
+    session.runes, session.runeAt, session.runeHudStamp = counts, stamp, stamp
+    session.runeCheckedAt, session.runeRefreshNeeded, session.runeCheckUntil = stamp, nil, nil
+    session.runeFromHud = true
+end
+
+local function invalidateRunes(now)
+    session.runeAt, session.nextRunes, session.runeCheckUntil = nil, 0, nil
+    session.runeInvalidatedAt = now
 end
 
 local function chooseVigor(status, data, now)
@@ -539,7 +563,12 @@ local function chooseVigor(status, data, now)
     local best, bestSlot
     local fatigue = tonumber(data.fatigue)
     local hasVigor = false
-    local freshRunes = session.runeAt and now - session.runeAt < 90
+    if session.cast and now > session.cast.replyUntil then
+        session.cast = nil
+        invalidateRunes(now)
+    end
+    readHudRunes(hud, now)
+    local freshRunes = session.runeAt and now - session.runeAt < runeRefreshInterval
     for _, item in ipairs(prepared) do
         local slot, entry = tonumber(item.number), vigorSpells[key(item.name)]
         local spell = entry and entry.spell
@@ -551,7 +580,11 @@ local function chooseVigor(status, data, now)
             hasVigor = true
             local usable = freshRunes and fatigue >= spell.cost and (session.blocked[slot] or 0) <= now
             for _, rune in ipairs(entry.runes) do
-                if not usable or (session.runes[rune] or 0) < 10 then usable = false; break end
+                local remaining = session.runes and session.runes[rune] or 0
+                if freshRunes and session.runeFromHud and remaining <= vigorMinimumWeaves + 1 then
+                    session.runeRefreshNeeded = true
+                end
+                if remaining < vigorMinimumWeaves then usable = false end
             end
             if usable and (not best or spell.cost < best.spell.cost
                 or (spell.cost == best.spell.cost and spell.cap > best.spell.cap)
@@ -560,9 +593,11 @@ local function chooseVigor(status, data, now)
             end
         end
     end
-    if best then return best, bestSlot end
     if not hasVigor then return nil, "No eligible Vigor corridor is prepared." end
-    if not freshRunes and checkRunes(now) then return nil, nil, true end
+    local nearingMinimum = session.runeRefreshNeeded and now >= (session.runeCheckedAt or 0) + 20
+    if (not freshRunes or nearingMinimum) and checkRunes(now) then return nil, nil, true end
+    if now < (session.runeCheckUntil or 0) then return nil, nil, true end
+    if best then return best, bestSlot end
     return nil, "Vigor is waiting for rune charges or fatigue."
 end
 
@@ -571,7 +606,9 @@ local function castVigor(entry, slot, now)
     session.nextVigor = now + math.max(12, entry.spell.delay + 2)
     session.cast = { slot = slot, runes = entry.runes, replyUntil = now + 6 }
     local corridor = session.dragon and "vigor" or slot
+    session.sendingTrackedCast = true
     issue("invoke " .. corridor .. " at " .. session.name, entry.spell.name, entry.spell.delay + 0.25)
+    session.sendingTrackedCast = nil
 end
 
 local function roomInfo()
@@ -1436,11 +1473,17 @@ local function observe(raw)
             if session.action == "Checking prepared spells" then session.readyAt = now + 0.25 end
         end
     elseif session.runeReport then
+        if line == "None." then session.runeReport.empty = true end
         for rune, count in line:gmatch("([%a][%a %-]-)%s+%-%s+(%d+)%s+weaves?%s+remain") do
             session.runeReport[runeKey(rune)] = tonumber(count)
         end
         if line == ">" or line:match("^%[%d+%].-hp.*>$") or line:match("^You may use ") then
-            session.runes, session.runeAt, session.runeReport = session.runeReport, now, nil
+            if next(session.runeReport) then
+                session.runeReport.empty = nil
+                session.runes, session.runeAt, session.runeCheckedAt = session.runeReport, now, now
+                session.runeRefreshNeeded, session.runeFromHud = nil, nil
+            end
+            session.runeReport, session.runeCheckUntil = nil, nil
             if session.action == "Checking rune charges" then session.readyAt = now + 0.25 end
         end
     end
@@ -1448,11 +1491,16 @@ local function observe(raw)
     session.spellcasting = tonumber(line:match("^%*?Spellcasting%s+%d+%s+(%d+)$")) or session.spellcasting
     local cast = session.cast
     if cast and now <= cast.replyUntil and line:match("^Weaving those runes cost you %d+ FPs?%.$") then
-        for _, rune in ipairs(cast.runes) do session.runes[rune] = math.max(0, (session.runes[rune] or 0) - 1) end
+        for _, rune in ipairs(cast.runes) do
+            local remaining = math.max(0, (session.runes[rune] or 0) - 1)
+            session.runes[rune] = remaining
+            if remaining <= vigorMinimumWeaves + 1 then session.runeRefreshNeeded = true end
+        end
         session.cast = nil
     elseif cast and now <= cast.replyUntil and line == "You don't have the required runes or charges left to invoke this combination!" then
         session.blocked[cast.slot] = now + 60
-        session.cast, session.runeAt, session.nextRunes = nil, nil, 0
+        session.cast = nil
+        invalidateRunes(now)
         session.nextVigor, session.readyAt = now + 0.5, now + 0.25
     elseif line == "Dozens of sparkling silver lights suddenly swirl around your body!"
         or line:match("^You expend %d+ fatigue keeping up the dragon vigor on yourself%.$") then
@@ -1705,6 +1753,10 @@ local function start(resuming)
     end)
     session.events[#session.events + 1] = registerAnonymousEventHandler("sysDataSendRequest", function(_, command)
         command = key(command)
+        if (command:match("^invoke%s") or command:match("^cast%s")) and not session.sendingTrackedCast then
+            invalidateRunes(getEpoch())
+            session.cast = nil
+        end
         local verb, argument = command:match("^(%a+)%s+(%a+)$")
         if command:match("^bite%s") or command:match("^kill%s") or command:match("^claw%s")
             or command:match("^fire%s") or command:match("^martial%s") or command:match("^punch%s") then
