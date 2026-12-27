@@ -5,9 +5,9 @@
 -- Keep the DragonGate shared Lua files and catalogs beside this file.
 -- If worn body armor or a shield breaks, pause training and find an intact spare.
 -- Heart Clerics sit before the opening punch and use Lay Hands when injured.
--- The Heart Cleric Vigor cycle starts below 30% fatigue and ends above 70%.
+-- Cleric self-Vigor starts below 20% fatigue and stops within 18 fatigue of maximum.
 -- Other characters sit and Treat to practice First Aid.
--- Below 50% fatigue, use a prepared self Vigor spell when available, aiming for 80%.
+-- Other non-dragon casters use a prepared self Vigor spell below 50%, aiming for 80%.
 -- Dragons cast Dragon Vigor once below 33%, then reassess after the pulses end.
 -- At 33% HP or less, all profiles leave rooms with four or more mobs before sitting to recover.
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
@@ -1254,6 +1254,9 @@ local function tick()
     local now = getEpoch()
     checkStrengthenResult(fatigue, now)
     rearmStrengthen(fatigue, fatigueMax)
+    if session.cleric then
+        session.refilling = combatProfiles.clericVigorActive(fatigue, fatigueMax, session.refilling)
+    end
     local fighterYard = session.fighterRules and session.crowd == novices
     if fighterYard then
         if hp < hpMax then
@@ -1331,15 +1334,9 @@ local function tick()
         if adjustFighterArmor(now, health) then return end
         if fighterBiteNext(now, health, fatigue) then return end
     end
-    if energy then
+    if not session.cleric and energy then
         if session.dragon then
             session.refilling = energy < 0.33 or (session.crowd == novices and energy <= 0.33)
-        elseif session.layHands then
-            if energy < 0.30 then
-                session.refilling = true
-            elseif energy > 0.70 then
-                session.refilling = false
-            end
         elseif energy < 0.50 then
             session.refilling = true
         elseif energy >= 0.80 then
@@ -1393,7 +1390,7 @@ local function start(resuming)
     local position = tonumber(data.position)
     local room = roomInfo()
     local crowd = roomCrowd(room.name)
-    session = { name = status.name, dragon = profile.dragonRecovery, fighterRules = profile.fighterShield,
+    session = { name = status.name, cleric = class == "cleric", dragon = profile.dragonRecovery, fighterRules = profile.fighterShield,
         layHands = profile.shieldLayHands, prayForStrengthen = class == "fighter" and race ~= "dragon", nextReligionCheck = 0,
         profileLabel = combatProfiles.describe(class, race, path),
         seated = position == 2 or (position == nil and sitting == true),
@@ -1519,6 +1516,7 @@ function grind.resume(previous)
     end
     session.startupRoom = previous.startupRoom
     session.crowdExitNeeded = previous.crowdExitNeeded
+    if session.cleric then session.refilling = previous.clericVigorActive end
     if session.dragon and previous.dragonVigorActive then
         session.dragonVigorActive = true
     end
@@ -1547,6 +1545,7 @@ function grind.recoveryState()
         startupArrival = session.startupArrival, sitAfterCrowdExit = session.sitAfterCrowdExit,
         recoveringEscape = session.recoveringEscape,
         crowdExitNeeded = session.crowdExitNeeded, dragonVigorActive = session.dragonVigorActive,
+        clericVigorActive = session.cleric and session.refilling,
         gear = session.gear:snapshot(),
         replacementArmor = session.gear.replacementArmor,
         yardRecovering = session.yardRecovering,
