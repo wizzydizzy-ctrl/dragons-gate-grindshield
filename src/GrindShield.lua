@@ -11,6 +11,7 @@
 -- Dragons cast Dragon Vigor once below 33%, then reassess after the pulses end.
 -- At 33% HP or less, all profiles leave rooms with four or more mobs before sitting to recover.
 -- In the Mercenary's Guild Practice Yard, count novice mercenaries instead of orks.
+-- Mercenary instructors do not count toward room thresholds or qualify as punch targets.
 -- On startup, look for a room with at least one mob and no other players.
 -- Only the novices are targets there. If "mercenary" is ambiguous, skip the attack.
 -- In the yard, Monitanian Fighters keep copper armor on.
@@ -70,6 +71,7 @@ local strengthenAction = "Praying for Strengthen"
 local crowdBiteAction = "Using Bite for defense"
 local orks = { name = "ork", plural = "orks", keyword = "ork" }
 local novices = { name = "novice mercenary", plural = "novice mercenaries", keyword = "mercenary" }
+local mercenaryInstructor = "mercenary instructor"
 local directions = { "north", "east", "south", "west", "northeast", "southeast", "southwest", "northwest", "up", "down" }
 local opposites = { north = "south", east = "west", south = "north", west = "east",
     northeast = "southwest", southeast = "northwest", southwest = "northeast", northwest = "southeast",
@@ -367,7 +369,8 @@ local function openingTarget(entries, wanted, exactDescription)
             description = description:gsub("%s*%b()", ""):gsub("%s+$", "")
             local corpse = not monsterKeywords[description] and description:match("^(.-) corpse$")
             local keyword = monsterKeywords[corpse or description]
-            if pet or (exactDescription and (corpse or description) ~= exactDescription) then
+            if pet or (corpse or description) == mercenaryInstructor
+                or (exactDescription and (corpse or description) ~= exactDescription) then
                 if keyword then blocked[keyword] = true end
                 for word in description:gmatch("[a-z0-9'-]+") do blocked[word] = true end
             elseif keyword and (not wanted or wanted == keyword) and keyword:match("^[a-z][a-z0-9'-]*$") then
@@ -425,7 +428,7 @@ local function observeRoom(line, exits, now)
             local entries = view.list:gsub("%.$", ""):gsub("%s+and%s+", ",")
             for entry in entries:gsub("%b()", ""):gmatch("[^,]+") do
                 local description = mobDescription(entry)
-                if description then
+                if description and description ~= mercenaryInstructor then
                     if description == view.crowd.name then view.count = view.count + 1 end
                     if monsterKeywords[description] or not description:match("%f[%a]corpse$") then
                         view.mobCount = view.mobCount + 1
@@ -541,7 +544,6 @@ local function observeDragonGear(line, now)
     local ordinal = crowdOrdinal(line, mob)
     if session.crowd == novices then
         if crowdChanged(line, mob) or line:match("^%d+ novice mercenaries just .- in ")
-            or line:match("^An? mercenary instructor just .- in ") or line:match("^The mercenary instructor wanders ")
             or line:match("^The .-novice mercenary .-collapses") or line:match("^The .-novice mercenary .-dies[!.]")
             or (ordinal and ordinal > (session.crowdCount or 0)) then
             invalidateNoviceCount(now)
@@ -1219,7 +1221,7 @@ local function observe(raw)
     local adjacentView = session.lookRequests[1] == "adjacent"
     session.gear:observe(line, now)
     observeRoom(line, exits, now)
-    if session.observedRoom == tonumber(roomInfo().num) then
+    if session.observedRoom == tonumber(roomInfo().num) and not line:lower():find(mercenaryInstructor, 1, true) then
         local attackerOrdinal = tonumber(line:match("^The (%d+)%a+ .+ at you!$"))
         if line:match("^An? .- enters[,%.]") or line:match("^%S+ .- just wandered in ")
             or line:match("^An? .- %a+ in from ") or line:match("^%d+ novice mercenaries just .- in ")
