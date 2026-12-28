@@ -21,7 +21,8 @@ add("righteous globe", 5, "Cleric", heart, {"light"}, 122, "25 – globe", 5, 8,
     "Odarous  Sa  Set  Unknown  Rinanni  Elindale")
 add("healer's touch", 1, "Cleric", heartOrSword, {"heal"}, 19, "44 – touch", 14, 5)
 add("vigor touch", 1, "Cleric", heartOrSword, {"vigor"}, 21, "44 – touch", 18, 8)
-add("spirit vigor", 2, "Cleric", hand, {"vigor"}, 21, "63 – spirit", 18, 8)
+add("spirit vigor", 2, "Cleric", hand, {"vigor"}, 21, "63 – spirit", 18, 12)
+records[#records].cost = 3
 add("touch of illness", 3, "Cleric", heart, {"illness"}, 19, "44 – touch", 14, 5, true, true)
 add("light dart", 4, "Cleric", heart, {"light"}, 188, "16 – dart", 13, 5, true, false,
     "Odarous  Sa  Unknown  Rinanni  Elindale")

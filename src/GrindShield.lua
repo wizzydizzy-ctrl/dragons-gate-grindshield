@@ -364,7 +364,9 @@ end
 local function castVigor(entry, slot, now)
     session.note = nil
     session.nextVigor = now + math.max(12, entry.spell.delay + 2)
-    session.cast = { slot = slot, runes = entry.runes, replyUntil = now + 6 }
+    session.cast = { slot = slot, runes = entry.runes, replyUntil = now + 6,
+        spirit = entry.spell.name == "spirit vigor" }
+    session.spiritVigorRoundtime = nil
     local corridor = session.dragon and "vigor" or slot
     session.sendingTrackedCast = true
     issue("invoke " .. corridor .. " at " .. session.name, entry.spell.name, entry.spell.delay + 0.25)
@@ -1193,6 +1195,11 @@ local function observe(raw)
     local delay = tonumber(line:match("^%[(%d+%.?%d*) sec%. delay%]$"))
     if delay then
         session.textReadyAt = now + delay + 0.25
+        if session.spiritVigorRoundtime then
+            session.nextVigor = session.textReadyAt
+            session.spiritVigorRoundtime = nil
+            releaseCommand(now)
+        end
         if session.timedReply then releaseCommand(now); session.timedReply = nil end
         return
     end
@@ -1326,6 +1333,7 @@ local function observe(raw)
     session.spellcasting = tonumber(line:match("^%*?Spellcasting%s+%d+%s+(%d+)$")) or session.spellcasting
     local cast = session.cast
     if cast and now <= cast.replyUntil and line:match("^Weaving those runes cost you %d+ FPs?%.$") then
+        session.spiritVigorRoundtime = cast.spirit
         for _, rune in ipairs(cast.runes) do
             local remaining = math.max(0, (session.runes[rune] or 0) - 1)
             session.runes[rune] = remaining
