@@ -41,7 +41,7 @@ grindshield rollback
 - At startup, above 33% HP, GrindShield finds a room with at least one mob and no other players. It accepts any mob count and can use the current room if it qualifies.
 - Mercenary instructors are excluded from room counts and punch targeting, including during startup, retreats, and the search after recovery.
 - Before each Treat, reads the current character’s saved OR and DR from DGHUD. An OR of **6 or less** means brawling is active. Above 6, it frees the weapon hand if needed and punches a supported mob before treating. It can use `stat` when the HUD has no ratings or still shows the previous ratings after an attack or weapon change. In the Practice Yard, it can punch at any crowd size above the low-health retreat threshold. Urgent healing, retreat, and active defensive weapon or Bite use take priority.
-- Detects supported break messages for body armor and shields. It checks carried items first, opens and checks backpacks when needed, retrieves an intact spare, and verifies what ended up equipped. It can try numbered item selectors when several pieces share a keyword.
+- Stows broken armor, mail, shields, bucklers, and similar protective gear in an accessible backpack. It then equips an intact spare from your inventory or retrieves one from the backpack, and verifies the equipped piece. It can try numbered item selectors when several pieces share a keyword.
 - Keeps intact armor and mail on once equipped. The gear replacement routine can remove a broken piece to make room for a matching spare.
 
 ### When it retreats
