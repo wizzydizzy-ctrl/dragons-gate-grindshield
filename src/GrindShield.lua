@@ -842,7 +842,6 @@ local function maintainBrawling(data, now, health, fatigue)
     local defensiveHatchetInUse = session.dragon and session.crowd ~= novices and session.hatchetReadied and health <= 0.90
     if health <= retreatHealth or (session.dragon and health < 0.40) or session.recoveringEscape
         or defensiveBite or defensiveHatchetInUse
-        or (session.crowd == novices and session.fighterRules and (session.crowdCount or 0) >= fighterLeaveAt)
         or roomHasOtherPlayers() or (fatigue and fatigue <= 0) then
         session.opening, session.punchRankMove = nil, nil
         return false
@@ -1179,6 +1178,9 @@ local function observe(raw)
         session.offensiveRating, session.defensiveRating = tonumber(offensive), tonumber(defensive)
         session.ratingCheckedAt = now
         if session.command == "stat" then releaseCommand(now) end
+    elseif line:match("^You claw at the .+!$") then
+        session.ratingCheckedAt = nil
+        session.nextRatingCheck, session.nextBrawlPunch = now, now
     end
     local command = session.command or ""
     if (command:match("^punch ") and line:match("^You punch at the .+!$"))
