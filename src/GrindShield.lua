@@ -1641,12 +1641,13 @@ end
 
 function grind.command(action)
     action = key(action)
+    if action == "" then action = session and "stop" or "start" end
     if action == "start" then
         start()
     elseif action == "stop" then
         if session then grind.stop() else message("Stopped.") end
-    elseif action == "" or action == "status" then
-        if not session then message("Stopped. Type grindshield start to begin."); return end
+    elseif action == "status" then
+        if not session then message("Stopped. Type grindshield to start."); return end
         local detail = session.note or session.prayerNote or session.action or "Waiting for an injury or low fatigue."
         if session.crowdCount ~= nil and (session.dragon or session.fighterRules) then
             local label = session.crowd.plural:gsub("^%l", string.upper)
@@ -1672,7 +1673,7 @@ function grind.command(action)
         message(session.name .. " is grinding with " .. (session.layHands and "Lay Hands" or "Treat") .. ". " .. detail
             .. "\nProfile: " .. session.profileLabel .. ".")
     else
-        message("Use grindshield start, stop, status, or help. Ready a shield before starting.")
+        message("Use grindshield to start or stop, and grindshield status to check it. Ready a shield before starting.")
     end
 end
 

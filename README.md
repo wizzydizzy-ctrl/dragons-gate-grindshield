@@ -22,9 +22,10 @@ The same line installs GrindShield on a fresh profile, upgrades the older local 
 
 ## Commands
 
-Type `grindshield` by itself to see its status. Use `grindshield start` and `grindshield stop` to control the session.
+Type `grindshield` to start or stop. Use `grindshield status` to check the session. Explicit `start` and `stop` commands also work.
 
 ```text
+grindshield
 grindshield start
 grindshield stop
 grindshield status
