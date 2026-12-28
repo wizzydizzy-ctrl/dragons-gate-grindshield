@@ -122,6 +122,30 @@ local function hudFor(name)
     if state and state.character and key(state.character.name) == key(name) then return state end
 end
 
+local function hudRatings()
+    local hud = hudFor(session.name)
+    local combat = hud and hud.combat
+    if combat then return tonumber(combat.or_rating), tonumber(combat.dr) end
+end
+
+local function invalidateRatings()
+    session.ratingCheckedAt = nil
+    session.lastHudOR, session.lastHudDR = hudRatings()
+end
+
+local function readTreatRatings(now)
+    local offensive, defensive = hudRatings()
+    if not offensive or not defensive then return end
+
+    -- An unchanged HUD reading might be from before an attack or weapon change.
+    if offensive ~= session.lastHudOR or defensive ~= session.lastHudDR
+        or (session.ratingCheckedAt and offensive == session.offensiveRating and defensive == session.defensiveRating) then
+        session.offensiveRating, session.defensiveRating = offensive, defensive
+        session.ratingCheckedAt = now
+    end
+    session.lastHudOR, session.lastHudDR = offensive, defensive
+end
+
 local function characterProfile(status, hud)
     local class, race, subclass = combatProfiles.identity(status, hud and hud.character)
     local profile, path = combatProfiles.forIdentity(class, race, subclass)
@@ -131,7 +155,7 @@ end
 local function issue(command, action, seconds)
     session.action, session.command, session.readyAt = action, command, getEpoch() + seconds
     session.timedReply = nil
-    if command:match("^bite ") or command:match("^punch ") then session.ratingCheckedAt = nil end
+    if command:match("^bite ") or command:match("^punch ") then invalidateRatings() end
     send(command)
 end
 
@@ -1177,9 +1201,10 @@ local function observe(raw)
     if offensive then
         session.offensiveRating, session.defensiveRating = tonumber(offensive), tonumber(defensive)
         session.ratingCheckedAt = now
+        session.lastHudOR, session.lastHudDR = hudRatings()
         if session.command == "stat" then releaseCommand(now) end
     elseif line:match("^You claw at the .+!$") then
-        session.ratingCheckedAt = nil
+        invalidateRatings()
         session.nextRatingCheck, session.nextBrawlPunch = now, now
     end
     local command = session.command or ""
@@ -1435,7 +1460,7 @@ local function tick()
         note = slot
     end
 
-    if maintainBrawling(data, now, health, fatigue) then return end
+    if session.layHands and maintainBrawling(data, now, health, fatigue) then return end
 
     if heal and (not fatigue or fatigue > 0) then
         if not session.seated then
@@ -1443,6 +1468,8 @@ local function tick()
         elseif session.layHands then
             issue("lay hands on " .. session.name, "Lay Hands", 5.5)
         else
+            readTreatRatings(now)
+            if maintainBrawling(data, now, health, fatigue) then return end
             issue("treat " .. session.name, "Treating wounds", 7.25)
         end
     else
@@ -1503,7 +1530,8 @@ local function start(resuming)
             session.recoveringEscape = nil
         end
         if session.ratingWeaponReadied ~= vitals.weapon_readied then
-            session.ratingWeaponReadied, session.ratingCheckedAt = vitals.weapon_readied, nil
+            session.ratingWeaponReadied = vitals.weapon_readied
+            invalidateRatings()
             session.nextRatingCheck = getEpoch()
             if (session.command or ""):match("^remove ") and vitals.weapon_readied == false then
                 releaseCommand(getEpoch())
@@ -1565,7 +1593,7 @@ local function start(resuming)
         local verb, argument = command:match("^(%a+)%s+(%a+)$")
         if command:match("^bite%s") or command:match("^kill%s") or command:match("^claw%s")
             or command:match("^fire%s") or command:match("^martial%s") or command:match("^punch%s") then
-            session.ratingCheckedAt = nil
+            invalidateRatings()
             if command ~= session.command then session.nextRatingCheck = getEpoch() end
         end
         if (verb == "l" or verb == "look") and (opposites[argument] or shortDirections[argument]) then
