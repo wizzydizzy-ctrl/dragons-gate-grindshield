@@ -1677,8 +1677,39 @@ function grind.isRunning()
     return session ~= nil
 end
 
+local function showStatusBox()
+    local rows = {}
+    if not session then
+        rows[1] = { "Session", "STOPPED", "red" }
+    else
+        local char = gmcp and gmcp.Char
+        local vitals = char and char.Vitals
+        local paused = vitals and vitals.shield_readied == false
+        rows[1] = { "Session", paused and "PAUSED" or "RUNNING", paused and "yellow" or "green" }
+        rows[#rows + 1] = { "Character", session.name }
+        rows[#rows + 1] = { "Profile", session.profileLabel }
+        rows[#rows + 1] = { "Healing", session.layHands and "Lay Hands" or "Treat" }
+        rows[#rows + 1] = { "Activity", session.note or session.prayerNote or session.action or "Waiting for injury or low fatigue." }
+        if session.crowdCount ~= nil then rows[#rows + 1] = { session.crowd.plural, session.crowdCount } end
+        if session.dragon then
+            rows[#rows + 1] = { "Leather mail", session.mailWorn }
+            if session.hatchetReadied ~= nil then rows[#rows + 1] = { "Hatchet readied", session.hatchetReadied } end
+        end
+        if session.fighterRules and session.copperWorn ~= nil then
+            rows[#rows + 1] = { "Copper armor", session.copperWorn }
+            rows[#rows + 1] = { "Defensive bite used", session.crowdBiteDone == true }
+        end
+        if session.ratingCheckedAt then
+            rows[#rows + 1] = { "Brawling", session.offensiveRating <= brawlingMaxOR }
+            rows[#rows + 1] = { "Combat rating", ("OR %d / DR %d"):format(session.offensiveRating, session.defensiveRating) }
+        end
+    end
+    packaged.statusBox("GrindShield", packaged.version, rows)
+end
+
 function grind.command(action)
     action = key(action)
+    if action == "status" and type(packaged) == "table" and packaged.statusBox then return showStatusBox() end
     if action == "" then action = session and "stop" or "start" end
     if action == "start" then
         start()
