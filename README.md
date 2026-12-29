@@ -35,6 +35,8 @@ grindshield update
 grindshield rollback
 ```
 
+This script sets Defensive on characters with verified stance eligibility. The status box shows whether the current character is eligible.
+
 ## What it does
 
 - Monitors incoming damage, HP, fatigue, and roundtime. When injured, it sits and uses Treat, or Lay Hands for the Heart Cleric profile. When the game reports no treatable injury, it waits for further damage.

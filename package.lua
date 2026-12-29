@@ -1,4 +1,4 @@
-local config, data, makeEngine, makeUpdater, makeDigest, makeStatusBox = ...
+local config, data, makeEngine, makeUpdater, makeDigest, makeStatusBox, makeStance = ...
 local name = config.name
 local command = name:lower()
 local root = getMudletHomeDir() .. "/DragonGateCombat" .. (config.localData and "Local" or "")
@@ -113,7 +113,7 @@ local function claim()
     return true
 end
 
-engine = makeEngine({ name = name, data = data, claim = claim, loadSettings = loadSettings, statusBox = makeStatusBox(), version = package.version })
+engine = makeEngine({ name = name, data = data, claim = claim, loadSettings = loadSettings, statusBox = makeStatusBox(), version = package.version, stance = makeStance() })
 for field in pairs(savedFields) do defaults[field] = engine[field] end
 
 local function character()

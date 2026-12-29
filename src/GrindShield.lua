@@ -34,6 +34,7 @@
 -- Shield Use comes from incoming attacks. Position yourself within punch range.
 
 local packaged = ...
+local stance = type(packaged) == "table" and packaged.stance
 local source = debug.getinfo(1, "S").source
 local directory = source:match("^@(.*/)")
 local function loadData(name)
@@ -1190,6 +1191,7 @@ function grind.stop(reason)
 end
 
 local function observe(raw)
+    if stance then stance.observe(raw) end
     local line = raw:match("^[%s%c]*(.-)[%s%c]*$")
     local now = getEpoch()
     local delay = tonumber(line:match("^%[(%d+%.?%d*) sec%. delay%]$"))
@@ -1383,6 +1385,7 @@ local function tick()
     if now < math.max(session.readyAt, session.textReadyAt, session.gmcpReadyAt) then return end
     local health, energy = hp / hpMax, fatigue and fatigueMax and fatigueMax > 0 and fatigue / fatigueMax
     if retreatNext(health) then return end
+    if stance and health > retreatHealth and stance.step("defensive", now) then return end
     if retrainingNext(health, now) then return end
     if session.checkStartupRoom and health > retreatHealth then
         if not session.room then return end
@@ -1564,7 +1567,10 @@ local function start(resuming)
             end
         end
     end)
-    session.events[2] = registerAnonymousEventHandler("sysDisconnectionEvent", function() grind.stop("Disconnected.") end)
+    session.events[2] = registerAnonymousEventHandler("sysDisconnectionEvent", function()
+        if stance then stance.reset() end
+        grind.stop("Disconnected.")
+    end)
     session.events[3] = registerAnonymousEventHandler("gmcp.Room.Info", function()
         local escape = session.escape
         local info = roomInfo()
@@ -1703,6 +1709,11 @@ local function showStatusBox()
             rows[#rows + 1] = { "Brawling", session.offensiveRating <= brawlingMaxOR }
             rows[#rows + 1] = { "Combat rating", ("OR %d / DR %d"):format(session.offensiveRating, session.defensiveRating) }
         end
+    end
+    if stance then
+        local current, eligible = stance.status()
+        rows[#rows + 1] = { "Stance eligible", eligible }
+        rows[#rows + 1] = { "Combat stance", current }
     end
     packaged.statusBox("GrindShield", packaged.version, rows)
 end
