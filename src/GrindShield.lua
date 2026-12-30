@@ -86,19 +86,31 @@ local function runeKey(value)
     return key(value:gsub("%-", " "))
 end
 
-for _, spell in ipairs(catalog.records) do
-    if spell.event == 21 and not spell.harmful and not spell.secondaryEvent
-        and spell.class and spell.castChance > 0 and #spell.runes > 0
-        and not areaShapes[spell.shape] then
-        local runes = {}
-        for _, label in ipairs(spell.runes) do
-            runes[#runes + 1] = runeKey(label:match("^%d+%s+–%s+(.+)$"))
+local spellRecords
+local function refreshVigorSpells()
+    if spellRecords == catalog.records then return end
+    spellRecords = catalog.records
+    vigorSpells = {}
+    for _, spell in ipairs(spellRecords) do
+        if spell.event == 21 and not spell.harmful and not spell.secondaryEvent
+            and spell.class and spell.castChance > 0 and #spell.runes > 0
+            and not areaShapes[spell.shape] then
+            local runes = {}
+            for _, label in ipairs(spell.runes) do
+                runes[#runes + 1] = runeKey(label:match("^%d+%s+–%s+(.+)$"))
+            end
+            local record = spell
+            if spell.shieldCost or spell.shieldDelay then
+                record = setmetatable({cost = spell.shieldCost, delay = spell.shieldDelay}, {__index = spell})
+            end
+            vigorSpells[key(spell.name)] = { spell = record, runes = runes }
         end
-        vigorSpells[key(spell.name)] = { spell = spell, runes = runes }
     end
+    vigorSpells["vigor of magic"] = vigorSpells["vigor of magic"] or vigorSpells["vigor of magick"]
+    vigorSpells["vigor of magick"] = vigorSpells["vigor of magick"] or vigorSpells["vigor of magic"]
 end
-vigorSpells["vigor of magic"] = vigorSpells["vigor of magic"] or vigorSpells["vigor of magick"]
-vigorSpells["vigor of magick"] = vigorSpells["vigor of magick"] or vigorSpells["vigor of magic"]
+
+refreshVigorSpells()
 
 local grind = {}
 local session
@@ -119,6 +131,7 @@ local function rearmStrengthen(fatigue, maximum)
 end
 
 local function hudFor(name)
+    if type(packaged) == "table" and packaged.game then return (packaged.game.characterState(name, true)) end
     local state = DGHUD and DGHUD.controller and DGHUD.controller.last_state
     if state and state.character and key(state.character.name) == key(name) then return state end
 end
@@ -1498,6 +1511,7 @@ local function tick()
 end
 
 local function start(resuming)
+    refreshVigorSpells()
     if session then message("Already running."); return end
     local status, data = character()
     if type(status.name) ~= "string" or not status.name:match("^[A-Za-z][A-Za-z'%-]*$") then
