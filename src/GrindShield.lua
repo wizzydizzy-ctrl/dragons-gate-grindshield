@@ -1193,6 +1193,12 @@ end
 local function observe(raw)
     if stance then stance.observe(raw) end
     local line = raw:match("^[%s%c]*(.-)[%s%c]*$")
+    local light = DGAutoLight
+    if light and session.lookRequests[1] ~= "adjacent" and light.waitForLocalLight(session, line) then
+        session.lookRequests, session.roomView, session.observedRoom = {}, nil, nil
+        session.nextRoomCheck = getEpoch()
+        return
+    end
     local now = getEpoch()
     local delay = tonumber(line:match("^%[(%d+%.?%d*) sec%. delay%]$"))
     if delay then
@@ -1356,6 +1362,7 @@ local function observe(raw)
 end
 
 local function tick()
+    if DGAutoLight and DGAutoLight.waiting(session) then return end
     local status, data = character()
     if key(status.name) ~= key(session.name) then grind.stop("Character changed."); return end
     local hp, hpMax = tonumber(data.hp), tonumber(data.hp_max)
