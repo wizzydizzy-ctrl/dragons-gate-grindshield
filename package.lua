@@ -1,4 +1,4 @@
-local config, data, makeEngine, makeUpdater, makeDigest, makeStatusBox, makeStance = ...
+local config, data, makeEngine, makeUpdater, makeDigest, makeStatusBox, makeStance, makeAbbreviations = ...
 local name = config.name
 local command = name:lower()
 local root = getMudletHomeDir() .. "/DragonGateCombat" .. (config.localData and "Local" or "")
@@ -170,8 +170,13 @@ function package.adoptSettings(legacy)
     saveSettings()
 end
 
+local abbreviate = makeAbbreviations()
+local commands = "start stop status/stats help check update rollback"
+
 function package.run(action, aliasName)
-    action = (action or ""):match("^%s*(.-)%s*$"):lower()
+    local problem
+    action, problem = abbreviate(action, commands)
+    if problem then return package.say(problem) end
     if config.localData and (action == "check" or action == "update" or action == "rollback") then
         return package.say("This local build uses your development catalogs. Install the public package for GitHub updates.")
     end
@@ -204,6 +209,7 @@ function package.dispose()
     suite.entries[name] = nil
     if not suite.entries.TheHunt and not suite.entries.GrindTurning then
         if suite.styleAlias then killAlias(suite.styleAlias); suite.styleAlias = nil end
+        suite.styleAbbreviations = nil
         if suite.pausedWset then enableAlias("set weapon type"); suite.pausedWset = nil end
     end
 end

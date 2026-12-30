@@ -22,6 +22,8 @@ The same line installs GrindShield on a fresh profile, upgrades the older local 
 
 ## Commands
 
+After the script name, use a unique prefix of at least three letters or a singular or plural form. For example, try `grindshield stat` or `grindshield upd`. Ambiguous prefixes list the available choices.
+
 Type `grindshield` to start or stop. Use `grindshield status` to check the session. Explicit `start` and `stop` commands also work.
 
 ```text
